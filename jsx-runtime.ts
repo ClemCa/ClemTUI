@@ -1,4 +1,5 @@
 import { isSignal, unwrap } from "./signal";
+import type { ClickHandlers } from "./mouse";
 
 export const Fragment = Symbol("clemtui.fragment");
 
@@ -14,7 +15,7 @@ export namespace JSX {
             : T extends keyof IntrinsicElements ? Omit<IntrinsicElements[T], "children">
             : {};
         children?: T extends ElementType.Text ? never
-            : T extends ElementType.Box ? Element : Element | Element[];
+            : T extends ElementType.Box | ElementType.Clickable ? Element : Element | Element[];
     }
     export interface ElementChildrenAttribute { children: unknown }
     export interface IntrinsicAttributes { key?: string | number }
@@ -22,9 +23,10 @@ export namespace JSX {
         screen: WithChildren<{ z?: number, align?: Alignment }>
         /** Relative to the parent's content origin; excluded from alignment, sizing and gaps. */
         absolute: WithChildren<{ x?: number, y?: number, width?: number, height?: number }>
-        vertical: WithChildren<{ gap?: number, align?: VerticalAlignment }>
-        horizontal: WithChildren<{ gap?: number, align?: HorizontalAlignment }>
-        box: { width?: number, height?: number, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
+        clickable: ClickHandlers & { key?: string | number, width?: number, height?: number, children?: JSX.Element }
+        vertical: WithChildren<{ padding?: Padding, gap?: number, align?: VerticalAlignment }>
+        horizontal: WithChildren<{ padding?: Padding, gap?: number, align?: HorizontalAlignment }>
+        box: { padding?: Padding, width?: number, height?: number, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
         text: { children?: StringEquivalent }
     }
 }
@@ -33,11 +35,17 @@ export enum ElementType {
     Fragment = "fragment",
     Screen = "screen",
     Absolute = "absolute",
+    Clickable = "clickable",
     Vertical = "vertical",
     Horizontal = "horizontal",
     Box = "box",
     Text = "text"
 }
+
+export type Padding = number | {
+    horizontal?: number; vertical?: number;
+    left?: number; right?: number; top?: number; bottom?: number;
+};
 
 type Alignment = {
     vertical?: VerticalAlignment;
@@ -73,6 +81,8 @@ export function jsx(
             return embedChildren(ElementType.Screen, transformedKey, props);
         case ElementType.Absolute:
             return embedChildren(ElementType.Absolute, transformedKey, props);
+        case ElementType.Clickable:
+            return embedChildren(ElementType.Clickable, transformedKey, props);
         case ElementType.Vertical:
             return embedChildren(ElementType.Vertical, transformedKey, props);
         case ElementType.Horizontal:

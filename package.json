@@ -8,6 +8,8 @@
   },
   "type": "module",
   "scripts": {
+    "sample": "bun run sample.tsx",
+    "framerate": "bun run framerate.tsx",
     "typecheck": "bun check"
   },
   "devDependencies": {

@@ -1,4 +1,5 @@
 import type { Region } from "./tui";
+import type { ClickHandlers, Target } from "./mouse";
 
 const borders = {
     line: "┌┐└┘─│",
@@ -9,6 +10,7 @@ const borders = {
 const colors = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 type Command = { region: Region } & (
+    | { kind: "clickable"; target: Target }
     | { kind: "text"; lines: readonly string[] }
     | { kind: "box"; border: keyof typeof borders; foreground?: string; background?: string }
 );
@@ -33,7 +35,20 @@ function color(value: string | undefined, background: boolean, depth: number): s
 /** One command buffer per frame. No cells are painted during tree traversal. */
 export class Drawer {
     private readonly commands: Command[] = [];
+    readonly hits = new Map<number, Target>();
     constructor(private width: number, private height: number) {}
+
+    clickable(region: Region, handlers: ClickHandlers): Target {
+        const target = { id: region.path ?? String(this.commands.length), region, handlers };
+        this.commands.push({ kind: "clickable", region, target });
+        return target;
+    }
+
+    private hit(x: number, y: number, target?: Target) {
+        const index = y * this.width + x;
+        if (target) this.hits.set(index, target);
+        else this.hits.delete(index);
+    }
 
     drawBox(region: Region, border: keyof typeof borders, foreground?: string, background?: string) {
         this.commands.push({ kind: "box", region, border, foreground, background });
@@ -44,6 +59,7 @@ export class Drawer {
     }
 
     finish(depth: number): string[] {
+        this.hits.clear();
         const rows = Array.from({ length: this.height }, () => new Array<Cell | undefined>(this.width));
         // Stable sort preserves JSX order within a layer, including box backgrounds.
         this.commands.sort((a, b) => a.region.z - b.region.z);
@@ -58,7 +74,9 @@ export class Drawer {
             const bg = command.kind === "box" ? color(command.background, true, depth) : "";
             for (let y = top; y <= bottom && y < this.height; y++) {
                 const row = rows[y]!;
-                if (command.kind === "text") {
+                if (command.kind === "clickable") {
+                    for (let x = left; x < end; x++) this.hit(x, y, command.target);
+                } else if (command.kind === "text") {
                     let x = x0;
                     const line = command.lines[y - y0] ?? "";
                     for (const { segment } of graphemes.segment(line)) {
@@ -66,6 +84,7 @@ export class Drawer {
                         const width = Bun.stringWidth(segment);
                         if (width > 0 && x >= left && x + width <= end) {
                             paint(row, x, segment, width, "", "");
+                            for (let i = 0; i < width; i++) this.hit(x + i, y, region.target);
                         }
                         x += width;
                     }
@@ -75,7 +94,10 @@ export class Drawer {
                         const edge = y === y0 ? 0 : y === bottom ? 2 : -1;
                         const glyph = edge >= 0 ? glyphs[x === x0 ? edge : x === right ? edge + 1 : 4]
                             : x === x0 || x === right ? glyphs[5] : undefined;
-                        if (glyph || command.background) paint(row, x, glyph ?? " ", 1, glyph ? fg : "", bg);
+                        if (glyph || command.background) {
+                            paint(row, x, glyph ?? " ", 1, glyph ? fg : "", bg);
+                            this.hit(x, y, region.target);
+                        }
                     }
                 }
             }

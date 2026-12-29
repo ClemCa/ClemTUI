@@ -17,6 +17,7 @@ export class Terminal {
     private previous?: string[];
     private columns = 0;
     private restoreInput?: () => void;
+    private mouseEnabled = false;
     private stop?: () => void;
     readonly depth = !this.interactive || process.env.NO_COLOR ? 1
         : process.stdout.getColorDepth?.() ?? 4;
@@ -25,7 +26,13 @@ export class Terminal {
         return { width: process.stdout.columns || 80, height: process.stdout.rows || 24 };
     }
 
-    open(stop: () => void) {
+    enableMouse(enabled: boolean) {
+        if (!this.restoreInput || this.mouseEnabled === enabled) return;
+        this.mouseEnabled = enabled;
+        process.stdout.write(enabled ? "\x1b[?1003h\x1b[?1006h" : "\x1b[?1006l\x1b[?1003l");
+    }
+
+    open(stop: () => void, receive: (chunk: string) => void) {
         if (!this.interactive) return;
         if (owner) throw new Error("Another ClemTUI app is using this terminal");
         owner = this;
@@ -39,6 +46,7 @@ export class Terminal {
             const flowing = input.readableFlowing;
             const onData = (chunk: Buffer | string) => {
                 if (chunk.includes("\x03")) stop();
+                else if (this.mouseEnabled) receive(chunk.toString());
             };
             this.restoreInput = () => {
                 input.off("data", onData);
@@ -71,6 +79,7 @@ export class Terminal {
         process.off("exit", this.stop);
         process.off("SIGINT", this.stop);
         process.off("SIGTERM", this.stop);
+        this.enableMouse(false);
         try { this.restoreInput?.(); }
         finally { process.stdout.write(leave); }
     }

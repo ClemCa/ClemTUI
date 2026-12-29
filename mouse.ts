@@ -1,0 +1,84 @@
+import type { Region } from "./tui";
+
+export type PointerEvent = { x: number; y: number; localX: number; localY: number };
+export type ClickEvent = PointerEvent & {
+    duration: number; // ms
+};
+export type ClickHandlers = {
+    onHoverEnter?: (event: PointerEvent) => void;
+    onHover?: (event: PointerEvent) => void;
+    onHoverLeave?: (event: PointerEvent) => void;
+    onPress?: (event: PointerEvent) => void;
+    onRelease?: (event: PointerEvent) => void;
+    onClick?: (event: ClickEvent) => void;
+};
+export type Target = { id: string; region: Region; handlers: ClickHandlers };
+
+function coordinates({ region }: Target, x: number, y: number): PointerEvent {
+    return { x, y, localX: x - (region.originX ?? region.x), localY: y - (region.originY ?? region.y) };
+}
+
+export class Mouse {
+    private pending = "";
+    private pressed?: { id: string; start: number };
+    private cells = new Map<number, Target>();
+    private width = 0;
+    private hovered?: Target;
+    private pointer?: { x: number; y: number };
+
+    get position(): Readonly<{ x: number; y: number }> | undefined {
+        return this.pointer;
+    }
+
+    private move(x: number, y: number) {
+        const target = x >= 0 && x < this.width && y >= 0 ? this.cells.get(y * this.width + x) : undefined;
+        const previous = this.hovered;
+        const changed = previous?.id !== target?.id;
+        const moved = this.pointer?.x !== x || this.pointer.y !== y;
+        this.pointer = { x, y };
+        this.hovered = target;
+        if (changed && previous) previous.handlers.onHoverLeave?.(coordinates(previous, x, y));
+        if (target && (changed || moved)) {
+            const event = coordinates(target, x, y);
+            if (changed) target.handlers.onHoverEnter?.(event);
+            target.handlers.onHover?.(event);
+        }
+        return target;
+    }
+
+    present(cells: Map<number, Target>, width: number) {
+        this.cells = cells;
+        this.width = width;
+        if (this.pressed && !Array.from(cells.values()).some(t => t.id === this.pressed?.id)) {
+            this.pressed = undefined;
+        }
+        if (this.pointer) this.move(this.pointer.x, this.pointer.y);
+        if (!cells.size) {
+            this.pending = "";
+            this.pointer = undefined;
+        }
+    }
+
+    feed(chunk: string, now = performance.now()) {
+        const input = this.pending + chunk;
+        this.pending = "";
+        for (const match of input.matchAll(/\x1b\[<(\d{1,3});(\d{1,6});(\d{1,6})([Mm])/g)) {
+            const x = Number(match[2]) - 1, y = Number(match[3]) - 1;
+            const target = this.move(x, y);
+            if ((Number(match[1]) & ~28) !== 0) continue; // Only left-button reports change press state.
+            const press = match[4] === "M";
+            const previous = this.pressed;
+            this.pressed = press && target ? { id: target.id, start: now } : undefined;
+            if (!target) continue;
+            const { handlers } = target;
+            const event = coordinates(target, x, y);
+            if (press) handlers.onPress?.(event);
+            else {
+                handlers.onRelease?.(event);
+                if (previous?.id === target.id) handlers.onClick?.({ ...event, duration: now - previous.start });
+            }
+        }
+        const tail = input.slice(-20).match(/\x1b(?:\[(?:<[\d;]*)?)?$/);
+        this.pending = tail?.[0] ?? "";
+    }
+}
