@@ -30,12 +30,14 @@ export type Signal<T> = Handle<T> & (
     T extends object ? Children<T> : PrimitiveView<T>
 );
 
+export type UnwrapSignal<T> = T extends Handle<infer U> ? U : T;
+
 export function unwrap<T>(signal: Handle<T>): T {
     return signal[current];
 }
 
 /** Each accessed field or array index gets a stable handle to its path. */
-export function createSignal<T>({ value, source }: SignalSource<T>): Signal<T> {
+export function CreateSignal<T>({ value, source }: SignalSource<T>): Signal<T> {
     let disposed = false;
     const update = (next: T) => {
         if (!disposed) value = next;

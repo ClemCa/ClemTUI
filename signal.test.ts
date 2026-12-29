@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createSignal, unwrap, type SignalSource } from "./signal";
+import { CreateSignal, unwrap, type SignalSource } from "./signal";
 
 function fixture<T>(value: T) {
     const listeners = new Set<(value: T) => void>();
@@ -11,7 +11,7 @@ function fixture<T>(value: T) {
         },
     };
     return {
-        data: createSignal(input),
+        data: CreateSignal(input),
         emit: (next: T) => listeners.forEach(callback => callback(next)),
         listeners,
     };
