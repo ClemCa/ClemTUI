@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { CreateSignal, unwrap, type SignalSource } from "./signal";
+import { CreateSignal, SetSignal } from "./index";
+import { fromSource, observeSignals, unwrap, type SignalSource } from "./signal";
 
 function fixture<T>(value: T) {
     const listeners = new Set<(value: T) => void>();
@@ -11,11 +12,56 @@ function fixture<T>(value: T) {
         },
     };
     return {
-        data: CreateSignal(input),
+        data: fromSource(input),
         emit: (next: T) => listeners.forEach(callback => callback(next)),
         listeners,
     };
 }
+
+test("direct signals update readers and stop after disposal", () => {
+    const count = CreateSignal(125);
+    let updates = 0;
+    const observer = observeSignals(() => updates++);
+    observer.render(() => expect(count + 1).toBe(126));
+    expect(count.value++).toBe(125);
+    expect(count.value).toBe(126);
+    expect(updates).toBe(1);
+    count[Symbol.dispose]();
+    SetSignal(count, 127);
+    expect(count.value).toBe(126);
+    observer.clear();
+    // @ts-expect-error The value must match the signal's underlying type.
+    if (false) SetSignal(count, "127");
+});
+
+test("primitive writes preserve handles and respect read-only fields", () => {
+    const count = CreateSignal(1);
+    const alias = count;
+    expect(++count.value).toBe(2);
+    count.value += 3;
+    expect(alias + 1).toBe(6);
+    const label = CreateSignal("hello");
+    label.value += "!";
+    expect(label.value).toBe("hello!");
+    const record = CreateSignal({ value: 1 });
+    expect(Reflect.set(record, "value", 2)).toBe(false);
+    expect(Reflect.set(record.value, "value", 2)).toBe(false);
+    expect(Reflect.set(fixture(1).data, "value", 2)).toBe(false);
+    if (false) {
+        // @ts-expect-error Numeric signals require numbers.
+        count.value = "2";
+        // @ts-expect-error Nested signals remain read-only.
+        record.value.value++;
+    }
+});
+
+test("source-shaped records are data, and nested handles follow replacement", () => {
+    const record = CreateSignal({ value: 1, source: { name: "first" } });
+    const { name } = record.source;
+    SetSignal(record, { value: 2, source: { name: "second" } });
+    expect(unwrap(name)).toBe("second");
+    expect(record.value + 1).toBe(3);
+});
 
 test("arithmetic reads the latest value until disposal", () => {
     const { data, emit, listeners } = fixture<number>(125);

@@ -1,3 +1,5 @@
+import { isSignal, unwrap } from "./signal";
+
 export const Fragment = Symbol("clemtui.fragment");
 
 export namespace JSX {
@@ -97,25 +99,25 @@ function embedChildren<K extends Exclude<ElementType, ElementType.Text>>(
     type: K, key: string | undefined, { children, ...props }: Record<string, unknown>,
 ): JSX.Node<K> {
     // Child nodes have already been constructed by the JSX transform.
+    for (const [key, value] of Object.entries(props)) {
+        if (isSignal(value)) props[key] = unwrap(value);
+    }
     return { type, key, props, children } as JSX.Node<K>;
 }
 
 function propsToText(props: Record<string, unknown>): { children: string } {
-    let textContent = "";
-    if ("children" in props) {
-        for (const child of Array.isArray(props.children) ? props.children : [props.children]) {
-            if (typeof child === "string" || typeof child === "number" || typeof child === "boolean") {
-                textContent += String(child);
-            } else if (child === null || child === undefined) {
-                textContent += "";
-            } else if (typeof child === "object" && "toString" in child && typeof child.toString === "function") {
-                textContent += String(child.toString());
-            } else {
-                throw new Error("Invalid child type for <text>: " + String(child));
-            }
-        }
+    return { children: toText(props.children) };
+}
+
+function toText(child: unknown): string {
+    if (isSignal(child)) return toText(unwrap(child));
+    if (child == null) return "";
+    if (Array.isArray(child)) return child.map(toText).join("");
+    if (typeof child === "function") return toText(child());
+    if (typeof child === "object" && !("toString" in child)) {
+        throw new Error("Invalid child type for <text>");
     }
-    return { children: textContent };
+    return String(child);
 }
 
 export { jsx as jsxs };

@@ -5,7 +5,9 @@ export function WrapText(text: string, columns: number): string[] {
     const limit = Math.floor(columns);
     if (!(limit > 0)) return [];
     const lines: string[] = [];
-    for (const paragraph of text.split(/\r\n?|\n/)) {
+    // Measure exactly what will be painted. Never pass terminal controls through.
+    const printable = Bun.stripANSI(text).replace(/\t/g, "    ").replace(/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+    for (const paragraph of printable.split(/\r\n?|\n/)) {
         let line = "";
         let width = 0;
         let spaces = "";

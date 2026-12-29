@@ -1,5 +1,7 @@
 import { ElementType, type JSX } from "clemtui/jsx-runtime";
-import type { Signal, UnwrapSignal } from "./signal";
+import { observeSignals, pageSignals, type Signal, type UnwrapSignal } from "./signal";
+import { Drawer } from "./drawer";
+import { Terminal } from "./terminal";
 import { LayoutText } from "./text-layout";
 
 type Page<T> = (props: T) => JSX.Element;
@@ -10,24 +12,96 @@ type Fields<T> = {
 };
 type PageProps<T> = Fields<UnwrapSignal<T>> | Signal<UnwrapSignal<T>>;
 
-type TUI = {
-    run(callback: (error?: Error) => void): void;
+export type TUI = {
+    run(onError?: (error: Error) => void): void;
+    stop(): void;
 };
 
 export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PageProps<T>>) : TUI {
+    let active: { stop(): void } | undefined;
     return {
-        run: (callback) => {
-            // TODO
-        }
+        run(onError) {
+            if (active) return;
+            let queued = false;
+            const observer = observeSignals(invalidate);
+            const terminal = new Terminal();
+            const session = {
+                stop() {
+                    if (active !== session) return;
+                    active = undefined;
+                    process.stdout.off("resize", invalidate);
+                    observer.clear();
+                    terminal.close();
+                },
+            };
+            active = session;
+            const inputs = pageSignals(props);
+
+            function invalidate() {
+                if (queued || active !== session) return;
+                queued = true;
+                queueMicrotask(() => {
+                    queued = false;
+                    if (active === session) render();
+                });
+            }
+
+            function render() {
+                try {
+                    observer.render(() => {
+                        const screen = terminal.size();
+                        CleanMeasureCache();
+                        // Page annotations are erased; always supply deep signal handles.
+                        const root = page(inputs as T);
+                        if (active !== session) return;
+                        const drawer = new Drawer(screen.width, screen.height);
+                        RenderRegion({ ...screen, x: 0, y: 0, z: 0 }, root, screen, drawer);
+                        terminal.present(drawer.finish(terminal.depth), screen.width);
+                    });
+                } catch (cause) {
+                    session.stop();
+                    if (!onError) throw cause;
+                    onError(cause instanceof Error ? cause : new Error(String(cause)));
+                } finally {
+                    if (active !== session) observer.clear();
+                }
+            }
+
+            try {
+                terminal.open(session.stop);
+                process.stdout.on("resize", invalidate);
+            } catch (cause) {
+                session.stop();
+                if (!onError) throw cause;
+                onError(cause instanceof Error ? cause : new Error(String(cause)));
+                return;
+            }
+            render();
+        },
+        stop() { active?.stop(); },
     };
 }
 
-type Region = {
+export type Region = {
     x: number;
     y: number;
     width: number;
     height: number;
     z: number;
+    originX?: number;
+    originY?: number;
+}
+
+function clipRegion(parent: Region, x: number, y: number, width: number, height: number): Region {
+    const left = Math.max(parent.x, x);
+    const top = Math.max(parent.y, y);
+    return {
+        x: left, y: top, z: parent.z,
+        width: Math.max(0, Math.min(parent.x + parent.width, x + width) - left),
+        height: Math.max(0, Math.min(parent.y + parent.height, y + height) - top),
+        originX: x < left ? x : undefined,
+        originY: y < top ? y : undefined,
+    };
 }
 
 type Size = {
@@ -38,11 +112,6 @@ type Size = {
 type Screen = {
     width: number;
     height: number;
-}
-
-type Drawer = {
-    drawBox(region: Region, borderType: "line" | "double" | "round" | "bold", borderColor?: string, backgroundColor?: string): void;
-    drawText(region: Region, lines: readonly string[]): void;
 }
 
 type Measurement = Size & { lines?: readonly string[] };
@@ -58,32 +127,30 @@ function CleanMeasureCache(): void { //! To be called before rendering frame
 }
 
 function RenderRegion(region: Region, element: JSX.Element, screen: Screen, drawer: Drawer): void {
+    if (region.width <= 0 || region.height <= 0) return;
+    const left = region.originX ?? region.x;
+    const top = region.originY ?? region.y;
     switch(element.type) {
         case ElementType.Fragment:
             RenderChildren(region, element, screen, drawer);
             break;
         case ElementType.Screen:
             const newRegion: Region = {
-                x: 0,
-                y: 0,
-                width: screen.width,
-                height: screen.height,
+                ...region,
                 z: element.props.z ?? region.z
             };
-            RenderChildren(newRegion, element, screen, drawer);
+            RenderScreen(newRegion, element, screen, drawer);
             break;
         case ElementType.Absolute: {
             const { x = 0, y = 0, width, height } = element.props;
-            RenderChildren({
-                x: region.x + x, y: region.y + y, z: region.z,
-                width: Math.max(0, width ?? region.width - x),
-                height: Math.max(0, height ?? region.height - y),
-            }, element, screen, drawer);
+            RenderChildren(clipRegion(region, left + x, top + y,
+                width ?? region.x + region.width - left - x,
+                height ?? region.y + region.height - top - y), element, screen, drawer);
             break;
         }
         case ElementType.Vertical:
             const verticalSize = MeasureRegion(region, element, screen);
-            let yStart = region.y;
+            let yStart = top;
             switch(element.props.align) {
                 case "top":
                     break;
@@ -94,11 +161,11 @@ function RenderRegion(region: Region, element: JSX.Element, screen: Screen, draw
                     yStart += (region.height - verticalSize.height);
                     break;
             }
-            RenderChildrenGap(region, region.x, yStart, element, screen, drawer);
+            RenderChildrenGap(region, left, yStart, element, screen, drawer);
             break;
         case ElementType.Horizontal:
             const horizontalSize = MeasureRegion(region, element, screen);
-            let xStart = region.x;
+            let xStart = left;
             switch(element.props.align) {
                 case "left":
                     break;
@@ -109,17 +176,39 @@ function RenderRegion(region: Region, element: JSX.Element, screen: Screen, draw
                     xStart += (region.width - horizontalSize.width);
                     break;
             }
-            RenderChildrenGap(region, xStart, region.y, element, screen, drawer);
+            RenderChildrenGap(region, xStart, top, element, screen, drawer);
             break;
         case ElementType.Box:
             const boxSize = MeasureRegion(region, element, screen);
-            drawer.drawBox({ x: region.x, y: region.y, width: Math.min(region.width, boxSize.width), height: Math.min(region.height, boxSize.height), z: region.z }, element.props.border?.type || "line", element.props.border?.color, element.props.background?.color);
-            RenderChildren({ x: region.x + 1, y: region.y + 1, width: Math.max(0, Math.min(region.width, boxSize.width) - 2), height: Math.max(0, Math.min(region.height, boxSize.height) - 2), z: region.z }, element, screen, drawer);
+            const box = clipRegion(region, left, top, boxSize.width, boxSize.height);
+            drawer.drawBox(box, element.props.border?.type || "line", element.props.border?.color, element.props.background?.color);
+            const inner = clipRegion(box, left + 1, top + 1, box.x + box.width - left - 2, box.y + box.height - top - 2);
+            RenderChildren(inner, element, screen, drawer);
             break;
         case ElementType.Text:
-            const textSize = MeasureRegion(region, element, screen);
-            drawer.drawText({ x: region.x, y: region.y, width: Math.min(region.width, textSize.width), height: Math.min(region.height, textSize.height), z: region.z }, textSize.lines);
+            const textSize = region.originX === undefined
+                ? MeasureRegion(region, element, screen)
+                : LayoutText(element.props.children, region.width + region.x - left);
+            drawer.drawText(clipRegion(region, left, top, textSize.width, textSize.height), textSize.lines);
             break;
+    }
+}
+
+function RenderScreen(region: Region, element: JSX.Node<ElementType.Screen>, screen: Screen, drawer: Drawer): void {
+    const { align } = element.props;
+    if (!align) return RenderChildren(region, element, screen, drawer);
+    const children = element.children ?? [];
+    for (const child of Array.isArray(children) ? children : [children]) {
+        if (child.type === ElementType.Fragment || child.type === ElementType.Absolute || child.type === ElementType.Screen) {
+            RenderRegion(region, child, screen, drawer);
+            continue;
+        }
+        const size = MeasureRegion(region, child, screen);
+        const dx = region.width - size.width;
+        const dy = region.height - size.height;
+        const x = align.horizontal === "center" ? Math.floor(dx / 2) : align.horizontal === "right" ? dx : 0;
+        const y = align.vertical === "middle" ? Math.floor(dy / 2) : align.vertical === "bottom" ? dy : 0;
+        RenderRegion(clipRegion(region, region.x + x, region.y + y, size.width, size.height), child, screen, drawer);
     }
 }
 
@@ -145,7 +234,7 @@ function RenderChildrenGap(region: Region, x: number, y: number, element: JSX.No
             continue;
         }
         const { width, height } = MeasureRegion(region, child, screen);
-        RenderRegion({ x, y, width, height, z: region.z }, child, screen, drawer);
+        RenderRegion(clipRegion(region, x, y, width, height), child, screen, drawer);
         if (element.type === ElementType.Vertical) y += height + gap;
         else x += width + gap;
     }
