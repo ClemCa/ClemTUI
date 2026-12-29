@@ -324,18 +324,22 @@ export class LayoutNode {
         }
     }
 
-    private collect(scene: Scene) {
+    private collect(scene: Scene, disabled = false) {
         if (!this.allocation || this.allocation.width <= 0 || this.allocation.height <= 0) return;
         if (this.command) {
             scene.commands.push(this.command);
             if (this.element.type === ElementType.Clickable) {
-                scene.targets.set(this.id, { id: this.id, region: this.command.region, handlers: this.element.props,
+                const props = this.element.props;
+                disabled ||= !!props.disabled;
+                // Keep hit cells opaque so a disabled button cannot click through to a lower layer.
+                const handlers = disabled ? { disabled: true, modal: props.modal, onScrollLimit: props.onScrollLimit } : props;
+                scene.targets.set(this.id, { id: this.id, region: this.command.region, handlers,
                     scrollRows: this.children[0]?.size.height });
             }
         }
         const type = this.container().type;
         const stack = type === ElementType.Vertical || type === ElementType.Horizontal;
-        for (const child of stack ? this.flow() : this.children) child.collect(scene);
+        for (const child of stack ? this.flow() : this.children) child.collect(scene, disabled);
     }
 
     layout(width: number, height: number): Scene {

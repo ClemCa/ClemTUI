@@ -64,7 +64,7 @@ export function Button(props: ButtonProps) {
     }, props.onClick);
     const content = props.children ?? props.label ?? "";
     const style = { color: control.color, bold: control.active, inverse: control.active };
-    return <clickable {...control.handlers}>
+    return <clickable {...control.handlers} disabled={control.disabled}>
         {typeof content === "object" && !isSignal(content)
             ? <horizontal><text {...style}>{control.mark}[ </text>{content}<text {...style}> ]</text></horizontal>
             : <text {...style}>{control.mark}[ {content as string | number} ]</text>}

@@ -6,6 +6,7 @@ export type ClickEvent = PointerEvent & {
     duration: number; // ms
 };
 export type ClickHandlers = {
+    disabled?: boolean;
     focusable?: boolean;
     modal?: boolean;
     autoFocus?: boolean;
@@ -43,7 +44,8 @@ export class Mouse {
 
     private move(x: number, y: number) {
         const id = x >= 0 && x < this.width && y >= 0 ? this.cells.get(y * this.width + x) : undefined;
-        const target = id === undefined ? undefined : this.targets.get(id);
+        const hit = id === undefined ? undefined : this.targets.get(id);
+        const target = hit?.handlers.disabled ? undefined : hit;
         const previous = this.hovered;
         const changed = previous?.id !== target?.id;
         const moved = this.pointer?.x !== x || this.pointer.y !== y;
@@ -63,7 +65,8 @@ export class Mouse {
         this.targets = targets;
         this.width = width;
         this.focus.present(cells, targets);
-        if (this.pressed && !cells.values().some(id => id === this.pressed?.id)) {
+        if (this.pressed && (targets.get(this.pressed.id)?.handlers.disabled ||
+            !cells.values().some(id => id === this.pressed?.id))) {
             this.pressed = undefined;
         }
         if (this.pointer) this.move(this.pointer.x, this.pointer.y);

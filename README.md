@@ -97,7 +97,7 @@ signal as a controlled value keeps ownership of writes with the caller.
 
 | Component | Usage |
 | --- | --- |
-| `Button` | Text or an element as children, `onClick` for keyboard and mouse activation. |
+| `Button` | Text or an element as children, `onClick` for keyboard and mouse activation. Use `<Button disabled>Save</Button>` or bind `disabled` to a boolean signal. |
 | `Checkbox`, `Switch` | Boolean `checked`, `onChange`, and a label as children. |
 | `TextInput` | Single-line Unicode editing with `placeholder`, `width`, `maxLength`, `mask`, `error`, `onSubmit` and `onCancel`. |
 | `Slider` | Numeric `min`, `max`, `step`, `width` and `value`. Click the track or use arrows, Home and End. |
@@ -127,7 +127,8 @@ when the selection stays the same. For example:
 ```
 
 Interactive controls accept `disabled`, `autoFocus`, `color`, `onFocus`,
-`onBlur` and `onKey`. Return `true` from `onKey` to consume the event.
+`onBlur` and `onKey`. Disabled buttons show `×`, skip keyboard focus and
+block clicks, including on nested content. Return `true` from `onKey` to consume the event.
 Custom controls can use `<clickable focusable onKey={...}>`; unhandled keys
 bubble to enclosing clickable regions. `onWheel` receives −1 or +1. Text
 inputs support Home, End, Backspace, Delete, Ctrl+A/E, Ctrl+U/K and bracketed

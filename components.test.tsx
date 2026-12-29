@@ -124,6 +124,33 @@ test("keyboard and mouse share focus, disabled controls are skipped, collapsing 
     expect(app.click(3, 4).split("\n")).toHaveLength(4);
 });
 
+test("disabling a button cancels held clicks and skips interactive content until re-enabled", () => {
+    const disabled = CreateSignal(false);
+    const clicks: string[] = [];
+    using app = mount(() => <vertical>
+        <Button disabled={disabled} onClick={() => clicks.push("button")}>
+            <clickable focusable onClick={() => clicks.push("child")}><text>Save</text></clickable>
+        </Button>
+        <Button onClick={() => clicks.push("next")}>Next</Button>
+    </vertical>);
+    app.send("\x1b[<0;2;1M");
+    disabled.value = true;
+    expect(app.render()).toBe("×[ Save ]\n›[ Next ]");
+    disabled.value = false;
+    app.render();
+    app.send("\x1b[<0;2;1m");
+    disabled.value = true;
+    app.render();
+    app.click(5, 1);
+    app.send("\t\r");
+    expect(clicks).toEqual(["next"]);
+    disabled.value = false;
+    app.render();
+    app.send("\t\r");
+    app.click(2, 1);
+    expect(clicks).toEqual(["next", "button", "button"]);
+});
+
 test("single-line editing handles Unicode, split keys, paste, masking and submit", () => {
     const submissions: string[] = [];
     using app = mount(() => <TextInput width={6} mask onSubmit={s => submissions.push(s)} />);
