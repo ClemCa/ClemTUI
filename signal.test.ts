@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CreateSignal, SetSignal } from "./index";
+import { CreateSignal, DerivedSignal, SetSignal, type Signal } from "./index";
 import { fromSource, observeSignals, unwrap, type SignalSource } from "./signal";
 
 function fixture<T>(value: T) {
@@ -161,4 +161,105 @@ test("functions and built-in receivers read the latest value", () => {
     const map = fixture(new Map([["a", 1]])).data;
     expect(map.size).toBe(1);
     expect(map.get("a")).toBe(1);
+});
+
+test("derived signals use plain inputs, are deep and read-only, and yield to data", () => {
+    const row = CreateSignal({ derived: 8, label: "a" });
+    const twice: Signal<number> = row.derived.derived(n => n * 2);
+    const result = DerivedSignal(row, r => ({ upper: r.label.toUpperCase(), even: r.derived % 2 === 0 }));
+    const upper = result.upper;
+    expect(twice.value).toBe(16);
+    expect(upper.value).toBe("A");
+    SetSignal(row, { derived: 3, label: "b" });
+    expect(twice + 1).toBe(7);
+    expect(result.upper === upper).toBe(true);
+    expect(upper.value).toBe("B");
+    expect(result.even.value).toBe(false);
+    expect(Reflect.set(twice, "value", 3)).toBe(false);
+    if (false) {
+        // @ts-expect-error Derived values are read-only.
+        SetSignal(twice, 2);
+        // @ts-expect-error Primitive writes are only available on a writable root.
+        twice.value++;
+        // @ts-expect-error A field called derived takes precedence over the method.
+        row.derived(() => 3);
+    }
+});
+
+test("passing a handle and constructing an inline derivation don't subscribe the creator", async () => {
+    const state = CreateSignal({ build: { id: 11, branch: "main" } });
+    let reruns = 0, calculations = 0, bindings = 0;
+    const page = observeSignals(() => reruns++);
+    const tens = page.render(() => state.build.id.derived(id => {
+        calculations++;
+        return Math.floor(id / 10);
+    }));
+    const readers = Array.from({ length: 3 }, () => observeSignals(() => bindings++));
+    for (const reader of readers) reader.render(() => tens.value);
+    expect(calculations).toBe(1);
+    SetSignal(state, { build: { id: 11, branch: "next" } });
+    await Promise.resolve();
+    expect(calculations).toBe(1);
+    SetSignal(state, { build: { id: 12, branch: "next" } });
+    SetSignal(state, { build: { id: 19, branch: "next" } });
+    await Promise.resolve();
+    expect(calculations).toBe(2);
+    expect(bindings).toBe(0);
+    SetSignal(state, { build: { id: 20, branch: "next" } });
+    await Promise.resolve();
+    expect(calculations).toBe(3);
+    expect(bindings).toBe(3);
+    expect(reruns).toBe(0);
+    for (const reader of readers) reader.clear();
+    SetSignal(state, { build: { id: 30, branch: "next" } });
+    await Promise.resolve();
+    expect(calculations).toBe(3);
+    expect(tens.value).toBe(3);
+});
+
+test("conditional derived dependencies, immediate reads, chains and disposal", async () => {
+    const left = CreateSignal(2), right = CreateSignal(3), useLeft = CreateSignal(true);
+    let selections = 0, changes = 0;
+    const selected = useLeft.derived(flag => {
+        selections++;
+        return flag ? left.value : right.value;
+    });
+    const total = selected.derived(v => v + right.value).derived(sum => sum * 2);
+    const observer = observeSignals(() => changes++);
+    observer.render(() => expect(total.value).toBe(10));
+    useLeft.value = false;
+    expect(total.value).toBe(12);
+    right.value = 7;
+    expect(total.value).toBe(28);
+    await Promise.resolve();
+    expect(changes).toBe(1);
+    observer.render(() => total.value);
+    left.value = 100;
+    await Promise.resolve();
+    expect(selections).toBe(3);
+    expect(changes).toBe(1);
+    total[Symbol.dispose]();
+    right.value = 9;
+    expect(total.value).toBe(28);
+    expect(selected.value).toBe(9);
+    observer.clear();
+});
+
+test("array and object reads subscribe to their own paths, key sets and membership", () => {
+    const state = CreateSignal<{ a: number[]; b?: number }>({ a: [1, 2] });
+    const updates: string[] = [];
+    for (const [label, read] of Object.entries({
+        first: () => state.a[0]!.value,
+        missing: () => state.a[2],
+        length: () => state.a.length.value,
+        keys: () => Object.keys(state),
+        membership: () => "b" in state,
+        whole: () => unwrap(state),
+    })) {
+        observeSignals(() => updates.push(label)).render(() => read());
+    }
+    SetSignal(state, { a: [1, 3] });
+    expect(updates.splice(0)).toEqual(["whole"]);
+    SetSignal(state, { a: [1, 3, 4], b: 2 });
+    expect(updates).toEqual(["missing", "length", "keys", "membership", "whole"]);
 });

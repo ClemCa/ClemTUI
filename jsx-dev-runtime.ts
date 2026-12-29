@@ -1,7 +1,14 @@
-import { Fragment, jsx, type Tag, type PropsFor } from "./jsx-runtime";
+import { Fragment, jsx, type JSX, type Tag, type PropsFor } from "./jsx-runtime";
 export { Fragment, type JSX } from "./jsx-runtime";
 
 type Source = { fileName: string; lineNumber: number; columnNumber?: number };
+const descriptions = new WeakMap<JSX.Element, string>();
+
+export function describeError(element: JSX.Element, error: unknown) {
+    const description = descriptions.get(element);
+    if (!description || !(error instanceof Error)) return error;
+    return new Error(`${description}: ${error.message}`, { cause: error });
+}
 
 export function jsxDEV<T extends Tag>(
     type: T,
@@ -11,15 +18,18 @@ export function jsxDEV<T extends Tag>(
     source?: Source,
     _self?: unknown,
 ) {
+    const name = type === Fragment ? "Fragment"
+        : typeof type === "string" ? type : type.name || "Anonymous";
+    const location = source
+        ? ` at ${source.fileName}:${source.lineNumber}${source.columnNumber == null ? "" : `:${source.columnNumber}`}`
+        : "";
+    const description = `<${name}>${location}`;
     try {
-        return jsx(type, props, key);
+        const element = jsx(type, props, key);
+        descriptions.set(element, description);
+        return element;
     } catch (error) {
         if (!(error instanceof Error)) throw error;
-        const name = type === Fragment ? "Fragment"
-            : typeof type === "string" ? type : type.name || "Anonymous";
-        const location = source
-            ? ` at ${source.fileName}:${source.lineNumber}${source.columnNumber == null ? "" : `:${source.columnNumber}`}`
-            : "";
-        throw new Error(`<${name}>${location}: ${error.message}`, { cause: error });
+        throw new Error(`${description}: ${error.message}`, { cause: error });
     }
 }

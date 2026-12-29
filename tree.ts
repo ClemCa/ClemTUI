@@ -1,0 +1,186 @@
+import { ElementType, toText, type Component, type JSX } from "./jsx-runtime";
+import { describeError } from "./jsx-dev-runtime";
+import { isSignal, observeSignals, unwrap } from "./signal";
+import { LayoutNode, type LayoutElement } from "./layout";
+
+type Intrinsic = Exclude<JSX.Element, JSX.Node<ElementType.Component>>;
+
+function sameProps(a: Record<string, unknown>, b: Record<string, unknown>) {
+    if (a === b) return true;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+        keys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]));
+}
+
+function matches(a: JSX.Element, b: JSX.Element) {
+    return a.key === b.key && a.type === b.type && (a.type !== ElementType.Component ||
+        (b.type === ElementType.Component && a.component === b.component));
+}
+
+/** Separate subscriptions for adjacent expressions, including text callbacks. */
+class Binding {
+    readonly observer;
+    private dirty = true;
+    private value: unknown;
+
+    constructor(readonly input: unknown, invalidate: () => void) {
+        this.observer = observeSignals(() => {
+            this.dirty = true;
+            invalidate();
+        });
+    }
+
+    read(force: boolean, resolve: () => unknown) {
+        if (force || this.dirty) {
+            this.dirty = false;
+            this.value = this.observer.render(resolve);
+        }
+        return this.value;
+    }
+}
+
+/** A mounted component is transparent to layout: its output is its child's layout node. */
+class Mounted {
+    private input?: JSX.Element;
+    private children: Mounted[] = [];
+    private componentObserver?: ReturnType<typeof observeSignals>;
+    private bindings: Binding[] = [];
+    private dirty = false;
+    private pending?: Set<Mounted>;
+    output!: LayoutNode;
+
+    constructor(private invalidate: () => void, private parent?: Mounted) {}
+
+    private wake = () => {
+        if (this.dirty) return;
+        this.dirty = true;
+        // Walk these branches parent first. A parent can remove or replace a
+        // dirty child before the child gets a chance to evaluate stale props.
+        let child: Mounted = this;
+        while (child.parent) {
+            const pending = child.parent.pending ??= new Set();
+            if (pending.has(child)) return;
+            pending.add(child);
+            child = child.parent;
+        }
+        this.invalidate();
+    };
+
+    private resolve(input: Intrinsic, force: boolean): LayoutElement {
+        let index = 0;
+        const live = (value: unknown, calculate: () => unknown) => {
+            let binding = this.bindings[index];
+            if (!binding || binding.input !== value) {
+                binding?.observer.clear();
+                this.bindings[index] = binding = new Binding(value, this.wake);
+            }
+            index++;
+            return binding.read(force, calculate);
+        };
+        const text = (value: unknown): string => {
+            if (isSignal(value) || typeof value === "function") return live(value, () => toText(value)) as string;
+            if (Array.isArray(value)) return value.map(text).join("");
+            return toText(value);
+        };
+        const prop = (value: unknown): unknown => {
+            if (isSignal(value)) return live(value, () => unwrap(value));
+            if (value && typeof value === "object") {
+                return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, prop(v)]));
+            }
+            return value; // Event callbacks are invoked by the mouse, never while binding.
+        };
+        const props = input.type === ElementType.Text
+            ? { children: text(input.props.children) } : prop(input.props);
+        while (this.bindings.length > index) this.bindings.pop()!.observer.clear();
+        return { type: input.type, props } as LayoutElement;
+    }
+
+    private reconcile(elements: JSX.Element[], force: boolean) {
+        const previous = this.children;
+        const keyed = new Map<string, Mounted>();
+        for (const child of previous) {
+            const key = child.input!.key;
+            if (key !== undefined) keyed.set(key, child);
+        }
+        const retired = new Set(previous);
+        this.children = [];
+        try {
+            for (const [index, element] of elements.entries()) {
+                const match = element.key === undefined ? previous[index] : keyed.get(element.key);
+                const child = match && matches(match.input!, element) && retired.delete(match)
+                    ? match : new Mounted(this.invalidate, this);
+                this.children.push(child);
+                child.refresh(element, force);
+            }
+        } finally {
+            for (const child of retired) child.dispose();
+        }
+    }
+
+    refresh(input = this.input!, force = false) {
+        const previous = this.input;
+        const pending = this.pending;
+        const evaluate = this.dirty || force || !previous || !sameProps(previous.props, input.props);
+        this.input = input;
+        this.pending = undefined;
+        this.dirty = false;
+        if (input.type === ElementType.Component) {
+            if (evaluate) {
+                const observer = this.componentObserver ??= observeSignals(this.wake);
+                let result: JSX.Element;
+                try { result = observer.render(() => input.component(input.props)); }
+                catch (error) { throw describeError(input, error); }
+                this.reconcile([result], force);
+            } else if (pending) {
+                this.children[0]!.refresh();
+            }
+            this.output = this.children[0]!.output;
+            return;
+        }
+
+        if (evaluate) {
+            let element: LayoutElement;
+            try { element = this.resolve(input, force); }
+            catch (error) { throw describeError(input, error); }
+            if (!previous) this.output = new LayoutNode(element);
+            else this.output.update(element);
+        }
+        if (force || previous?.children !== input.children) {
+            const raw = input.children;
+            this.reconcile(raw ? Array.isArray(raw) ? raw : [raw] : [], force);
+            this.output.setChildren(this.children.map(child => child.output));
+        } else if (pending) {
+            let replaced = false;
+            for (const child of pending) {
+                const old = child.output;
+                child.refresh();
+                if (old !== child.output) replaced = true;
+            }
+            if (replaced) this.output.setChildren(this.children.map(child => child.output));
+        }
+    }
+
+    dispose() {
+        this.componentObserver?.clear();
+        for (const binding of this.bindings) binding.observer.clear();
+        for (const child of this.children) child.dispose();
+        this.pending = undefined;
+    }
+}
+
+export class Tree {
+    private readonly root: Mounted;
+    private readonly page: JSX.Node<ElementType.Component>;
+
+    constructor(component: Component, props: object, invalidate: () => void) {
+        this.root = new Mounted(invalidate);
+        this.page = { type: ElementType.Component, component, props: props as Record<string, unknown>, key: undefined };
+    }
+
+    refresh(resize = false) {
+        this.root.refresh(this.page, resize);
+        return this.root.output;
+    }
+
+    dispose() { this.root.dispose(); }
+}

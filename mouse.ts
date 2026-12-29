@@ -1,4 +1,4 @@
-import type { Region } from "./tui";
+import type { Region } from "./layout";
 
 export type PointerEvent = { x: number; y: number; localX: number; localY: number };
 export type ClickEvent = PointerEvent & {
@@ -12,7 +12,7 @@ export type ClickHandlers = {
     onRelease?: (event: PointerEvent) => void;
     onClick?: (event: ClickEvent) => void;
 };
-export type Target = { id: string; region: Region; handlers: ClickHandlers };
+export type Target = { id: number; region: Region; handlers: ClickHandlers };
 
 function coordinates({ region }: Target, x: number, y: number): PointerEvent {
     return { x, y, localX: x - (region.originX ?? region.x), localY: y - (region.originY ?? region.y) };
@@ -20,8 +20,9 @@ function coordinates({ region }: Target, x: number, y: number): PointerEvent {
 
 export class Mouse {
     private pending = "";
-    private pressed?: { id: string; start: number };
-    private cells = new Map<number, Target>();
+    private pressed?: { id: number; start: number };
+    private cells = new Map<number, number>();
+    private targets = new Map<number, Target>();
     private width = 0;
     private hovered?: Target;
     private pointer?: { x: number; y: number };
@@ -31,7 +32,8 @@ export class Mouse {
     }
 
     private move(x: number, y: number) {
-        const target = x >= 0 && x < this.width && y >= 0 ? this.cells.get(y * this.width + x) : undefined;
+        const id = x >= 0 && x < this.width && y >= 0 ? this.cells.get(y * this.width + x) : undefined;
+        const target = id === undefined ? undefined : this.targets.get(id);
         const previous = this.hovered;
         const changed = previous?.id !== target?.id;
         const moved = this.pointer?.x !== x || this.pointer.y !== y;
@@ -46,10 +48,11 @@ export class Mouse {
         return target;
     }
 
-    present(cells: Map<number, Target>, width: number) {
+    present(cells: Map<number, number>, width: number, targets: Map<number, Target>) {
         this.cells = cells;
+        this.targets = targets;
         this.width = width;
-        if (this.pressed && !Array.from(cells.values()).some(t => t.id === this.pressed?.id)) {
+        if (this.pressed && !cells.values().some(id => id === this.pressed?.id)) {
             this.pressed = undefined;
         }
         if (this.pointer) this.move(this.pointer.x, this.pointer.y);

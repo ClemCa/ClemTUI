@@ -1,21 +1,84 @@
+import type { Frame, Row } from "./drawer";
+
 const enter = "\x1b[?1049h\x1b[?25l\x1b[0m";
 const leave = "\x1b[0m\x1b[?25h\x1b[?1049l";
 let owner: Terminal | undefined;
 
-/** Repaint changed rows, clearing stale cells when content shrinks. */
-export function frameDiff(rows: string[], previous?: string[]): string {
-    let output = previous ? "" : "\x1b[2J";
-    for (const [y, row] of rows.entries()) {
-        if (previous ? previous[y] === row : !row) continue;
-        output += `\x1b[${y + 1};1H\x1b[2K${row}`;
+function move(y: number, x: number) {
+    return `\x1b[${y ? y + 1 : ""}${x ? `;${x + 1}` : ""}H`;
+}
+
+function style(from: string, to: string) {
+    if (from === to) return "";
+    if (!to) return "\x1b[m";
+    return `\x1b[${from ? "0;" : ""}${to}m`;
+}
+
+function write(row: Row, start: number, end: number, current: string) {
+    let output = "";
+    for (let x = start; x < end; x++) {
+        const cell = row[x]!;
+        if (cell.style !== current) {
+            output += style(current, cell.style);
+            current = cell.style;
+        }
+        output += cell.glyph;
+    }
+    return output;
+}
+
+function shorter(a: string, b: string) {
+    return Buffer.byteLength(a) <= Buffer.byteLength(b) ? a : b;
+}
+
+/** Both choices end at the same column and style, so each gap can be optimized independently. */
+function bridge(row: Row, y: number, cursor: number, x: number, from: string, to: string) {
+    const first = cursor < 0;
+    const start = first ? 0 : cursor;
+    const gap = x - start;
+    if (!first && gap === 1 && row[start]!.style === from && row[start]!.glyph.length === 1) {
+        // A single BMP character costs at most the three bytes of CSI C.
+        return row[start]!.glyph + style(from, to);
+    }
+    const jump = first ? move(y, x) : gap ? `\x1b[${gap === 1 ? "" : gap}C` : "";
+    const skip = jump + style(from, to);
+    if (!gap || gap >= skip.length) return skip;
+    // Including the prefix here also considers a full row rewrite.
+    const join = (first ? move(y, 0) : "") + write(row, start, x, from) + style(row[x - 1]!.style, to);
+    return shorter(skip, join);
+}
+
+function encode(row: Row, y: number, runs: number[], eraseAt?: number) {
+    let output = "", current = "", cursor = -1;
+    for (let i = 0; i < runs.length; i += 2) {
+        const start = runs[i]!, end = Math.min(runs[i + 1]!, eraseAt ?? row.length);
+        if (start >= end) break;
+        const next = row[start]!.style;
+        output += bridge(row, y, cursor, start, current, next) + write(row, start, end, next);
+        current = row[end - 1]!.style;
+        cursor = end;
+    }
+    return output + (eraseAt === undefined ? style(current, "")
+        : bridge(row, y, cursor, eraseAt, current, "") + "\x1b[K");
+}
+
+export function frameDiff(frame: Frame): string {
+    let output = frame.reset ? "\x1b[2J" : "";
+    for (const { y, runs } of frame.changes) {
+        const row = frame.rows[y]!;
+        const normal = encode(row, y, runs);
+        const last = runs[runs.length - 1]!;
+        if (row[last - 1]!.glyph === " " && !row[last - 1]!.style) {
+            let tail = row.length;
+            while (tail && row[tail - 1]!.glyph === " " && !row[tail - 1]!.style) tail--;
+            output += tail < last ? shorter(normal, encode(row, y, runs, tail)) : normal;
+        } else output += normal;
     }
     return output;
 }
 
 export class Terminal {
     private interactive = !!process.stdout.isTTY && process.env.TERM !== "dumb";
-    private previous?: string[];
-    private columns = 0;
     private restoreInput?: () => void;
     private mouseEnabled = false;
     private stop?: () => void;
@@ -60,15 +123,12 @@ export class Terminal {
         process.stdout.write(enter);
     }
 
-    present(rows: string[], width: number) {
-        const previous = this.columns === width && this.previous?.length === rows.length
-            ? this.previous : undefined;
-        this.columns = width;
-        this.previous = rows;
+    present(frame: Frame) {
         if (this.interactive) {
-            const output = frameDiff(rows, previous);
+            const output = frameDiff(frame);
             if (output) process.stdout.write(output);
-        } else if (!previous || rows.some((row, y) => row !== previous[y])) {
+        } else if (frame.reset || frame.changes.length) {
+            const rows = frame.rows.map(row => row.map(cell => cell.glyph).join("").trimEnd());
             process.stdout.write(rows.join("\n").trimEnd() + "\n");
         }
     }
