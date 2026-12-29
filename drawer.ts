@@ -1,11 +1,12 @@
 import type { Region } from "./layout";
+import type { TextStyle } from "./jsx-runtime";
 import { damage, expand, type Span } from "./spans";
 
 /** Immutable for as long as a frame is retained by the drawer. */
 export type Command = Readonly<{ region: Region } & (
     | { kind: "clickable"; target: number }
-    | { kind: "text"; lines: readonly string[] }
-    | { kind: "box"; border: "line" | "double" | "round" | "bold"; foreground?: string; background?: string }
+    | ({ kind: "text"; lines: readonly string[] } & TextStyle)
+    | { kind: "box"; border: "line" | "double" | "round" | "bold"; foreground?: string; background?: string; height?: number }
 )>;
 
 export type Cell = { glyph: string; width: number; style: string; background: string };

@@ -1,7 +1,8 @@
 import type { Frame, Row } from "./drawer";
+import { StringDecoder } from "node:string_decoder";
 
-const enter = "\x1b[?1049h\x1b[?25l\x1b[0m";
-const leave = "\x1b[0m\x1b[?25h\x1b[?1049l";
+const enter = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[0m";
+const leave = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
 let owner: Terminal | undefined;
 
 function move(y: number, x: number) {
@@ -78,7 +79,7 @@ export function frameDiff(frame: Frame): string {
 }
 
 export class Terminal {
-    private interactive = !!process.stdout.isTTY && process.env.TERM !== "dumb";
+    readonly interactive = !!process.stdout.isTTY && process.env.TERM !== "dumb";
     private restoreInput?: () => void;
     private mouseEnabled = false;
     private stop?: () => void;
@@ -107,10 +108,8 @@ export class Terminal {
         if (input.isTTY && input.setRawMode) {
             const raw = !!input.isRaw;
             const flowing = input.readableFlowing;
-            const onData = (chunk: Buffer | string) => {
-                if (chunk.includes("\x03")) stop();
-                else if (this.mouseEnabled) receive(chunk.toString());
-            };
+            const decoder = new StringDecoder("utf8");
+            const onData = (chunk: Buffer | string) => receive(typeof chunk === "string" ? chunk : decoder.write(chunk));
             this.restoreInput = () => {
                 input.off("data", onData);
                 input.setRawMode(raw);

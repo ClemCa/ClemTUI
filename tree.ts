@@ -1,9 +1,24 @@
-import { ElementType, toText, type Component, type JSX } from "./jsx-runtime";
+import { ElementType, jsx, toText, type Children, type Component, type JSX } from "./jsx-runtime";
+import { disposeHooks, withHooks } from "./hooks";
 import { describeError } from "./jsx-dev-runtime";
 import { isSignal, observeSignals, unwrap } from "./signal";
 import { LayoutNode, type LayoutElement } from "./layout";
 
 type Intrinsic = Exclude<JSX.Element, JSX.Node<ElementType.Component>>;
+
+function elements(raw: Children): JSX.Element[] {
+    if (raw == null || typeof raw === "boolean") return [];
+    if (typeof raw === "string" || typeof raw === "number" || isSignal(raw)) return [jsx("text", { children: raw as string | number })];
+    if ("type" in raw) return [raw];
+    // Keep an empty slot for a conditional sibling so later unkeyed state stays put.
+    return raw.flatMap(child => child == null || typeof child === "boolean" ? [output(null)] : elements(child));
+}
+
+function output(raw: Children): JSX.Element {
+    if (typeof raw === "string" || typeof raw === "number" || isSignal(raw)) return jsx("text", { children: raw as string | number });
+    return raw && typeof raw === "object" && "type" in raw ? raw
+        : { type: ElementType.Fragment, key: undefined, props: {}, children: raw };
+}
 
 function sameProps(a: Record<string, unknown>, b: Record<string, unknown>) {
     if (a === b) return true;
@@ -49,7 +64,7 @@ class Mounted {
     private pending?: Set<Mounted>;
     output!: LayoutNode;
 
-    constructor(private invalidate: () => void, private parent?: Mounted) {}
+    constructor(private invalidate: () => void, readonly effects: Array<() => void>, private parent?: Mounted) {}
 
     private wake = () => {
         if (this.dirty) return;
@@ -89,8 +104,11 @@ class Mounted {
             }
             return value; // Event callbacks are invoked by the mouse, never while binding.
         };
-        const props = input.type === ElementType.Text
-            ? { children: text(input.props.children) } : prop(input.props);
+        let props;
+        if (input.type === ElementType.Text) {
+            const { children, ...style } = input.props;
+            props = { children: text(children), ...prop(style) as object };
+        } else props = prop(input.props);
         while (this.bindings.length > index) this.bindings.pop()!.observer.clear();
         return { type: input.type, props } as LayoutElement;
     }
@@ -108,7 +126,7 @@ class Mounted {
             for (const [index, element] of elements.entries()) {
                 const match = element.key === undefined ? previous[index] : keyed.get(element.key);
                 const child = match && matches(match.input!, element) && retired.delete(match)
-                    ? match : new Mounted(this.invalidate, this);
+                    ? match : new Mounted(this.invalidate, this.effects, this);
                 this.children.push(child);
                 child.refresh(element, force);
             }
@@ -128,7 +146,7 @@ class Mounted {
             if (evaluate) {
                 const observer = this.componentObserver ??= observeSignals(this.wake);
                 let result: JSX.Element;
-                try { result = observer.render(() => input.component(input.props)); }
+                try { result = observer.render(() => withHooks(this, !previous, () => output(input.component(input.props)))); }
                 catch (error) { throw describeError(input, error); }
                 this.reconcile([result], force);
             } else if (pending) {
@@ -147,7 +165,7 @@ class Mounted {
         }
         if (force || previous?.children !== input.children) {
             const raw = input.children;
-            this.reconcile(raw ? Array.isArray(raw) ? raw : [raw] : [], force);
+            this.reconcile(elements(raw), force);
             this.output.setChildren(this.children.map(child => child.output));
         } else if (pending) {
             let replaced = false;
@@ -164,6 +182,7 @@ class Mounted {
         this.componentObserver?.clear();
         for (const binding of this.bindings) binding.observer.clear();
         for (const child of this.children) child.dispose();
+        disposeHooks(this);
         this.pending = undefined;
     }
 }
@@ -173,12 +192,13 @@ export class Tree {
     private readonly page: JSX.Node<ElementType.Component>;
 
     constructor(component: Component, props: object, invalidate: () => void) {
-        this.root = new Mounted(invalidate);
+        this.root = new Mounted(invalidate, []);
         this.page = { type: ElementType.Component, component, props: props as Record<string, unknown>, key: undefined };
     }
 
     refresh(resize = false) {
         this.root.refresh(this.page, resize);
+        for (const run of this.root.effects.splice(0)) run();
         return this.root.output;
     }
 

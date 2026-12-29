@@ -9,10 +9,10 @@ Later milestones cover richer applications and optional terminal capabilities.
 ### TypeScript application API
 
 - [ ] Start an app with a root view, initial state, and configurable input and output streams.
-- [ ] Give components typed props, events, and local state.
-- [ ] Compose built-in and custom components through the same public API.
-- [ ] Preserve state across renders and list reordering with stable component keys.
-- [ ] Run setup on mount and clean up timers, listeners, and pending work on unmount.
+- [x] Give components typed props, events, and local state.
+- [x] Compose built-in and custom components through the same public API.
+- [x] Preserve state across renders and list reordering with stable component keys.
+- [x] Run setup on mount and clean up timers, listeners, and pending work on unmount.
 - [ ] Expose an exit method and return the app result to the calling program.
 
 ### Terminal lifecycle
@@ -37,25 +37,25 @@ Later milestones cover richer applications and optional terminal capabilities.
 - [ ] Arrange children in rows and columns with gaps, padding, borders, and alignment.
 - [ ] Support fixed sizes, content sizing, flexible space, and minimum and maximum dimensions.
 - [ ] Define how overflow is clipped or scrolled when the terminal gets too small.
-- [ ] Support foreground and background colors, bold, underline, and inverse text.
+- [x] Support foreground and background colors, bold, underline, and inverse text.
 - [ ] Adapt colors to terminal capabilities and respect `NO_COLOR`.
-- [ ] Provide visible focus, selection, disabled, and error states that work without color.
+- [x] Provide visible focus, selection, disabled, and error states that work without color.
 
 ### Keyboard input and focus
 
-- [ ] Decode UTF-8 input, named keys, modifiers, and escape sequences across stream chunks.
-- [ ] Distinguish a standalone Escape press from the start of a key sequence.
+- [x] Decode UTF-8 input, named keys, modifiers, and escape sequences across stream chunks.
+- [x] Distinguish a standalone Escape press from the start of a key sequence.
 - [ ] Route input to the focused component, then let parent and app shortcuts handle unused keys.
-- [ ] Move focus with Tab and Shift+Tab; recover focus when a component disappears.
-- [ ] Handle bracketed paste as text so pasted shortcuts cannot trigger actions.
+- [x] Move focus with Tab and Shift+Tab; recover focus when a component disappears.
+- [x] Handle bracketed paste as text so pasted shortcuts cannot trigger actions.
 - [ ] Define interrupt behavior for Ctrl+C and allow apps to handle cancellation.
 
 ### Starter components
 
 - [ ] **Text and box:** styled spans, wrapping, borders, and nested layouts.
-- [ ] **Text input:** cursor movement, insertion, deletion, paste, submit, and cancel.
-- [ ] **List:** active row, selection, scrolling, page navigation, and an empty state.
-- [ ] **Button and checkbox:** keyboard activation, disabled state, and change events.
+- [x] **Text input:** cursor movement, insertion, deletion, paste, submit, and cancel.
+- [x] **List:** active row, selection, scrolling, page navigation, and an empty state.
+- [x] **Button and checkbox:** keyboard activation, disabled state, and change events.
 - [ ] **Status line:** current state, errors, and shortcuts relevant to the focused component.
 
 ### Testing and developer experience
@@ -69,9 +69,9 @@ Later milestones cover richer applications and optional terminal capabilities.
 
 Use this example as the acceptance test for the first release:
 
-- [ ] Type to filter tasks, Tab into the results, move with arrow keys, and press Space to toggle a task.
-- [ ] Keep the active task visible while scrolling and preserve its identity when filtering.
-- [ ] Show a useful empty state when no tasks match; Escape clears the filter.
+- [x] Type to filter tasks, Tab into the results, move with arrow keys, and press Space to toggle a task.
+- [x] Keep the active task visible while scrolling and preserve its identity when filtering.
+- [x] Show a useful empty state when no tasks match; Escape clears the filter.
 - [ ] Keep the view usable at 40 × 10 columns and after resizing back to 120 × 30.
 - [ ] Show focus and completion with color disabled, and print a readable list when piped.
 - [ ] Exit with Ctrl+C and verify that the shell cursor and input echo are restored.

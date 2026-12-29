@@ -9,6 +9,7 @@
   "type": "module",
   "scripts": {
     "sample": "bun run sample.tsx",
+    "gallery": "bun run gallery.tsx",
     "framerate": "bun run framerate.tsx",
     "typecheck": "bun check"
   },

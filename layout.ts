@@ -1,4 +1,4 @@
-import { ElementType, type JSX, type Padding } from "./jsx-runtime";
+import { ElementType, type JSX, type Padding, type TextStyle } from "./jsx-runtime";
 import { LayoutText } from "./text-layout";
 import type { Command } from "./drawer";
 import type { Target } from "./mouse";
@@ -16,7 +16,7 @@ export type Region = Readonly<{
 
 type Kind = Exclude<ElementType, ElementType.Component>;
 export type LayoutElement = {
-    [K in Kind]: { type: K; props: K extends ElementType.Text ? { children: string } : JSX.Node<K>["props"] }
+    [K in Kind]: { type: K; props: K extends ElementType.Text ? TextStyle & { children: string } : JSX.Node<K>["props"] }
 }[Kind];
 type Size = { width: number; height: number };
 type Measurement = Size & { lines?: readonly string[] };
@@ -67,6 +67,8 @@ function offset(space: number, align?: string) {
 
 function measuresChildren(element: LayoutElement) {
     return element.type === ElementType.Vertical || element.type === ElementType.Horizontal ||
+        element.type === ElementType.Fragment ||
+        (element.type === ElementType.Clickable && element.props.scrollY !== undefined) ||
         ((element.type === ElementType.Box || element.type === ElementType.Clickable) &&
             (element.props.width === undefined || element.props.height === undefined));
 }
@@ -106,9 +108,15 @@ export class LayoutNode {
         const old = this.element;
         this.element = element;
         if (element.type === ElementType.Text && old.type === ElementType.Text &&
-            element.props.children === old.props.children) return;
+            element.props.children === old.props.children) {
+            const a = element.props, b = old.props;
+            if (a.color !== b.color || a.background !== b.background || a.bold !== b.bold ||
+                a.underline !== b.underline || a.inverse !== b.inverse) this.invalidate(false);
+            return;
+        }
         if (element.type === ElementType.Clickable && old.type === ElementType.Clickable &&
-            element.props.width === old.props.width && element.props.height === old.props.height) return;
+            element.props.width === old.props.width && element.props.height === old.props.height &&
+            element.props.scrollY === old.props.scrollY) return;
         if (element.type === ElementType.Box && old.type === ElementType.Box) {
             const a = old.props, b = element.props;
             const measure = a.width !== b.width || a.height !== b.height || !samePadding(a.padding, b.padding);
@@ -137,16 +145,28 @@ export class LayoutNode {
         this.invalidate(true);
     }
 
+    private flow(): LayoutNode[] {
+        if (!this.children.some(child => child.element.type === ElementType.Fragment)) return this.children;
+        return this.children.flatMap(child => child.element.type === ElementType.Fragment ? child.flow() : [child]);
+    }
+
+    // A fragment passed as the sole content of a box or target needs a real
+    // measured size. Stacks flatten it; screens retain overlay semantics.
+    private container(): LayoutElement {
+        if (this.element.type === ElementType.Fragment &&
+            (this.parent?.element.type === ElementType.Box || this.parent?.element.type === ElementType.Clickable)) {
+            return { type: ElementType.Vertical, props: {} };
+        }
+        return this.element;
+    }
+
     private measure(width: number, height: number): Measurement {
         if (!this.measureDirty && this.constraints?.width === width &&
             (this.element.type === ElementType.Text || this.constraints.height === height)) return this.size;
         this.constraints = { width, height };
         this.measureDirty = false;
         this.placementDirty = true;
-        const element = this.element;
-        if (measuresChildren(element) && this.children.some(child => child.element.type === ElementType.Fragment)) {
-            throw new Error("Fragments cannot be inside an automatically sized region.");
-        }
+        const element = this.container();
         switch (element.type) {
             case ElementType.Screen:
             case ElementType.Absolute:
@@ -174,7 +194,7 @@ export class LayoutNode {
                 const padding = insets(element.props.padding);
                 const w = Math.max(0, width - padding.width), h = Math.max(0, height - padding.height);
                 let count = 0, along = 0, across = 0;
-                for (const child of this.children) {
+                for (const child of this.flow()) {
                     if (child.element.type === ElementType.Absolute) continue;
                     const size = child.measure(w, h);
                     if (count++) along += element.props.gap ?? 0;
@@ -201,6 +221,13 @@ export class LayoutNode {
                     this.measureDirty = true;
                 }
             }
+        }
+        if (this.element.type === ElementType.Fragment && !this.constraints) {
+            // Stacks walk fragment descendants directly. Forward their changes
+            // and release the pending set even though place() skips this node.
+            this.pending = undefined;
+            this.placementDirty = true;
+            return true;
         }
         if (!this.measureDirty || !this.constraints) return false;
         const previous = this.size;
@@ -237,7 +264,7 @@ export class LayoutNode {
         this.command = undefined;
         if (region.width <= 0 || region.height <= 0) return;
         const left = region.originX ?? region.x, top = region.originY ?? region.y;
-        const element = this.element;
+        const element = this.container();
         switch (element.type) {
             case ElementType.Fragment:
                 return this.overlay(region);
@@ -252,7 +279,11 @@ export class LayoutNode {
             case ElementType.Clickable: {
                 const bounds = clip(region, left, top, this.size.width, this.size.height);
                 this.command = { kind: "clickable", region: bounds, target: this.id };
-                this.children[0]?.place({ ...bounds, target: this.id });
+                const child = this.children[0];
+                const scroll = element.props.scrollY;
+                const limit = Math.max(0, (child?.size.height ?? 0) - bounds.height);
+                const shift = Math.min(limit, Math.max(0, Math.floor(scroll ?? 0)));
+                child?.place({ ...bounds, target: this.id, originY: shift ? top - shift : bounds.originY });
                 return;
             }
             case ElementType.Vertical:
@@ -264,7 +295,7 @@ export class LayoutNode {
                 let x = left + padding.left, y = top + padding.top;
                 if (vertical) y += offset(region.height - this.size.height, element.props.align);
                 else x += offset(region.width - this.size.width, element.props.align);
-                for (const child of this.children) {
+                for (const child of this.flow()) {
                     if (child.element.type === ElementType.Absolute) {
                         child.place(inner);
                         continue;
@@ -280,13 +311,16 @@ export class LayoutNode {
                 const box = clip(region, left, top, this.size.width, this.size.height);
                 const { border, background, padding } = element.props;
                 this.command = { kind: "box", region: box, border: border?.type ?? "line",
-                    foreground: border?.color, background: background?.color };
-                this.children[0]?.place(inset(box, insets(padding, 1)));
+                    foreground: border?.color, background: background?.color, height: this.size.height };
+                const p = insets(padding, 1);
+                this.children[0]?.place(clip(box, left + p.left, top + p.top,
+                    this.size.width - p.width, this.size.height - p.height));
                 return;
             }
             case ElementType.Text:
+                const { children, ...style } = element.props;
                 this.command = { kind: "text", region: clip(region, left, top, this.size.width, this.size.height),
-                    lines: this.size.lines! };
+                    lines: this.size.lines!, ...style };
         }
     }
 
@@ -295,10 +329,13 @@ export class LayoutNode {
         if (this.command) {
             scene.commands.push(this.command);
             if (this.element.type === ElementType.Clickable) {
-                scene.targets.set(this.id, { id: this.id, region: this.command.region, handlers: this.element.props });
+                scene.targets.set(this.id, { id: this.id, region: this.command.region, handlers: this.element.props,
+                    scrollRows: this.children[0]?.size.height });
             }
         }
-        for (const child of this.children) child.collect(scene);
+        const type = this.container().type;
+        const stack = type === ElementType.Vertical || type === ElementType.Horizontal;
+        for (const child of stack ? this.flow() : this.children) child.collect(scene);
     }
 
     layout(width: number, height: number): Scene {

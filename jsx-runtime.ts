@@ -2,44 +2,9 @@ import { isSignal, unwrap, type Signal } from "./signal";
 import type { ClickHandlers } from "./mouse";
 
 export const Fragment = Symbol("clemtui.fragment");
-export type Component = (props: any) => JSX.Element;
-
-export namespace JSX {
-    export type Element = Node<ElementType>;
-    export type Node<K extends ElementType> = K extends ElementType.Component ? ComponentNode
-        : K extends ElementType ? NodeShape<K> : never;
-
-    interface ComponentNode {
-        key: string | undefined;
-        type: ElementType.Component;
-        component: Component;
-        props: Record<string, unknown>;
-        children?: never;
-    }
-
-    // Keep recursive children behind an interface so the union can resolve first.
-    interface NodeShape<T extends ElementType> {
-        key: string | undefined;
-        type: T;
-        props: T extends ElementType.Text ? { children: StringEquivalent }
-            : T extends keyof IntrinsicElements ? Omit<IntrinsicElements[T], "children">
-            : {};
-        children?: T extends ElementType.Text ? never
-            : T extends ElementType.Box | ElementType.Clickable ? Element : Element | Element[];
-    }
-    export interface ElementChildrenAttribute { children: unknown }
-    export interface IntrinsicAttributes { key?: string | number }
-    export interface IntrinsicElements {
-        screen: WithChildren<{ z?: number, align?: Alignment }>
-        /** Relative to the parent's content origin; excluded from alignment, sizing and gaps. */
-        absolute: WithChildren<{ x?: number, y?: number, width?: number, height?: number }>
-        clickable: ClickHandlers & { key?: string | number, width?: number, height?: number, children?: JSX.Element }
-        vertical: WithChildren<{ padding?: Padding, gap?: number, align?: VerticalAlignment }>
-        horizontal: WithChildren<{ padding?: Padding, gap?: number, align?: HorizontalAlignment }>
-        box: IntrinsicAttributes & { padding?: Padding, width?: number, height?: number, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
-        text: IntrinsicAttributes & { children?: StringEquivalent }
-    }
-}
+export type Children = JSX.Element | string | number | null | undefined | boolean | readonly Children[];
+export type Component<P = any> = (props: P) => Children;
+export type TextStyle = { color?: string; background?: string; bold?: boolean; underline?: boolean; inverse?: boolean };
 
 export enum ElementType {
     Component = "component",
@@ -51,6 +16,44 @@ export enum ElementType {
     Horizontal = "horizontal",
     Box = "box",
     Text = "text"
+}
+
+import Kind = ElementType;
+export namespace JSX {
+    export type ElementType = keyof IntrinsicElements | Component;
+    export type Element = Node<Kind>;
+    export type Node<K extends Kind> = K extends Kind.Component ? ComponentNode
+        : K extends Kind ? NodeShape<K> : never;
+
+    interface ComponentNode {
+        key: string | undefined;
+        type: Kind.Component;
+        component: Component;
+        props: Record<string, unknown>;
+        children?: never;
+    }
+
+    // Keep recursive children behind an interface so the union can resolve first.
+    interface NodeShape<T extends Kind> {
+        key: string | undefined;
+        type: T;
+        props: T extends Kind.Text ? TextStyle & { children: StringEquivalent }
+            : T extends keyof IntrinsicElements ? Omit<IntrinsicElements[T], "children">
+            : {};
+        children?: T extends Kind.Text ? never : Children;
+    }
+    export interface ElementChildrenAttribute { children: unknown }
+    export interface IntrinsicAttributes { key?: string | number }
+    export interface IntrinsicElements {
+        screen: WithChildren<{ z?: number, align?: Alignment }>
+        /** Relative to the parent's content origin; excluded from alignment, sizing and gaps. */
+        absolute: WithChildren<{ x?: number, y?: number, width?: number, height?: number }>
+        clickable: ClickHandlers & { key?: string | number, width?: number, height?: number, scrollY?: number, children?: JSX.Element }
+        vertical: WithChildren<{ padding?: Padding, gap?: number, align?: VerticalAlignment }>
+        horizontal: WithChildren<{ padding?: Padding, gap?: number, align?: HorizontalAlignment }>
+        box: IntrinsicAttributes & { padding?: Padding, width?: number, height?: number, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
+        text: IntrinsicAttributes & TextStyle & { children?: StringEquivalent }
+    }
 }
 
 export type Padding = number | {
@@ -66,14 +69,14 @@ type Alignment = {
 type VerticalAlignment = "top" | "middle" | "bottom";
 type HorizontalAlignment = "left" | "center" | "right";
 
-type WithChildren<T> = T & JSX.IntrinsicAttributes & { children?: JSX.Element | JSX.Element[] };
+type WithChildren<T> = T & JSX.IntrinsicAttributes & { children?: Children };
 
 type StringEquivalent = string | number | boolean | null | undefined | Signal<unknown> | StringEquivalent[] | { [key: string]: StringEquivalent } | (() => StringEquivalent);
 
 export type Tag = keyof JSX.IntrinsicElements | typeof Fragment | Component;
 export type PropsFor<T extends Tag> = T extends keyof JSX.IntrinsicElements ? JSX.IntrinsicElements[T]
     : T extends typeof Fragment ? WithChildren<{}>
-    : T extends (props: infer P) => JSX.Element ? P : never;
+    : T extends Component<infer P> ? P : never;
 export type ElementFor<T extends Tag> = T extends typeof Fragment ? JSX.Node<ElementType.Fragment>
     : T extends keyof JSX.IntrinsicElements ? JSX.Node<Extract<ElementType, T>>
     : JSX.Node<ElementType.Component>;
@@ -105,6 +108,7 @@ export function jsx(
             // Fold static text, leaving live inputs for the mounted binding.
             const children = props.children;
             return { key: transformedKey, type: ElementType.Text, props: {
+                ...props,
                 children: dynamic(children) ? children as StringEquivalent : toText(children),
             } };
         default:

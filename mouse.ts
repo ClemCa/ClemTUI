@@ -1,10 +1,19 @@
 import type { Region } from "./layout";
+import { Focus, type KeyEvent } from "./keyboard";
 
 export type PointerEvent = { x: number; y: number; localX: number; localY: number };
 export type ClickEvent = PointerEvent & {
     duration: number; // ms
 };
 export type ClickHandlers = {
+    focusable?: boolean;
+    modal?: boolean;
+    autoFocus?: boolean;
+    onFocus?: () => void;
+    onBlur?: () => void;
+    onKey?: (event: KeyEvent) => boolean | void;
+    onWheel?: (delta: number) => void;
+    onScrollLimit?: (limit: number, rows: number) => void;
     onHoverEnter?: (event: PointerEvent) => void;
     onHover?: (event: PointerEvent) => void;
     onHoverLeave?: (event: PointerEvent) => void;
@@ -12,13 +21,14 @@ export type ClickHandlers = {
     onRelease?: (event: PointerEvent) => void;
     onClick?: (event: ClickEvent) => void;
 };
-export type Target = { id: number; region: Region; handlers: ClickHandlers };
+export type Target = { id: number; region: Region; handlers: ClickHandlers; scrollRows?: number };
 
 function coordinates({ region }: Target, x: number, y: number): PointerEvent {
     return { x, y, localX: x - (region.originX ?? region.x), localY: y - (region.originY ?? region.y) };
 }
 
 export class Mouse {
+    readonly focus = new Focus();
     private pending = "";
     private pressed?: { id: number; start: number };
     private cells = new Map<number, number>();
@@ -52,6 +62,7 @@ export class Mouse {
         this.cells = cells;
         this.targets = targets;
         this.width = width;
+        this.focus.present(cells, targets);
         if (this.pressed && !cells.values().some(id => id === this.pressed?.id)) {
             this.pressed = undefined;
         }
@@ -68,14 +79,23 @@ export class Mouse {
         for (const match of input.matchAll(/\x1b\[<(\d{1,3});(\d{1,6});(\d{1,6})([Mm])/g)) {
             const x = Number(match[2]) - 1, y = Number(match[3]) - 1;
             const target = this.move(x, y);
-            if ((Number(match[1]) & ~28) !== 0) continue; // Only left-button reports change press state.
+            const button = Number(match[1]) & ~28;
+            if (button === 64 || button === 65) {
+                for (let item = target; item; item = this.targets.get(item.region.target ?? 0)) {
+                    if (item.handlers.onWheel) { item.handlers.onWheel(button === 64 ? -1 : 1); break; }
+                }
+            }
+            if (button !== 0) continue;
             const press = match[4] === "M";
             const previous = this.pressed;
             this.pressed = press && target ? { id: target.id, start: now } : undefined;
             if (!target) continue;
             const { handlers } = target;
             const event = coordinates(target, x, y);
-            if (press) handlers.onPress?.(event);
+            if (press) {
+                this.focus.press(target);
+                handlers.onPress?.(event);
+            }
             else {
                 handlers.onRelease?.(event);
                 if (previous?.id === target.id) handlers.onClick?.({ ...event, duration: now - previous.start });

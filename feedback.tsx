@@ -1,0 +1,143 @@
+import { Button, read } from "./controls";
+import { useEffect, useRef, useSignal, useState } from "./hooks";
+import { SetSignal } from "./signal";
+import type { Children } from "./jsx-runtime";
+
+const tones = {
+    info: { color: "cyan", icon: "i" },
+    success: { color: "green", icon: "✓" },
+    warning: { color: "yellow", icon: "!" },
+    error: { color: "red", icon: "×" },
+};
+export type Tone = keyof typeof tones;
+
+export function Badge({ children, tone = "info" }: { children: string; tone?: Tone }) {
+    return <text color={tones[read(tone)].color} bold inverse> {children} </text>;
+}
+
+export function Alert({ children, tone = "info" }: { children: string; tone?: Tone }) {
+    const { color, icon } = tones[read(tone)];
+    return <text color={color} bold>[{icon}] {children}</text>;
+}
+
+export function Divider({ width = 24, color }: { width?: number; color?: string }) {
+    return <text color={color}>{"─".repeat(Math.max(0, Math.floor(width)))}</text>;
+}
+
+export function Panel({ title, children, width, color = "cyan" }: {
+    title?: string; children?: Children; width?: number; color?: string;
+}) {
+    return <box width={width} padding={{ horizontal: 1 }} border={{ type: "round", color }}>
+        <vertical>
+            {!!read(title) && <text color={color} bold>{title}</text>}
+            {children}
+        </vertical>
+    </box>;
+}
+
+export function StatusBar({ children, color = "cyan" }: { children: string; color?: string }) {
+    return <text color={color} inverse> {children} </text>;
+}
+
+export function ProgressBar({ value, max = 100, width = 20, color = "green" }: {
+    value: number; max?: number; width?: number; color?: string;
+}) {
+    const fraction = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+    const size = Math.max(0, Math.floor(width)), filled = Math.round(fraction * size);
+    return <text color={color}>{"█".repeat(filled)}{"░".repeat(size - filled)} {String(Math.round(fraction * 100)).padStart(3)}%</text>;
+}
+
+export function Spinner({ label, interval = 100, color = "cyan" }: { label?: string; interval?: number; color?: string }) {
+    const frame = useSignal(0);
+    const delay = read(interval);
+    useEffect(() => {
+        if (delay <= 0 || !process.stdout.isTTY || process.env.TERM === "dumb") return;
+        const timer = setInterval(() => { frame.value = (frame.value + 1) % 4; }, delay);
+        return () => clearInterval(timer);
+    }, [delay]);
+    return <text color={color}>{() => "◐◓◑◒"[frame.value]} {label}</text>;
+}
+
+export type ToastProps = {
+    message: string;
+    tone?: Tone;
+    duration?: number;
+    onDismiss?: () => void;
+};
+
+/** Mount a new keyed toast for each notification. Zero duration makes it sticky. */
+export function Toast({ message, tone = "info", duration = 3000, onDismiss }: ToastProps) {
+    const dismissed = useSignal(false);
+    const callback = useRef(onDismiss);
+    callback.current = onDismiss;
+    function dismiss() {
+        if (dismissed.value) return;
+        SetSignal(dismissed, true);
+        callback.current?.();
+    }
+    const delay = read(duration);
+    const hidden = dismissed.value;
+    useEffect(() => {
+        if (hidden || delay <= 0) return;
+        const timer = setTimeout(dismiss, delay);
+        timer.unref();
+        return () => clearTimeout(timer);
+    }, [delay, hidden]);
+    if (hidden) return null;
+    return <clickable onClick={dismiss}>
+        <box border={{ type: "round", color: tones[read(tone)].color }} background={{ color: "black" }}
+            padding={{ horizontal: 1 }}>
+            <Alert tone={tone}>{message}</Alert>
+        </box>
+    </clickable>;
+}
+
+export function useToasts() {
+    const next = useRef(0);
+    const [items, update] = useState<(ToastProps & { id: number })[]>([]);
+    function dismiss(id: number) {
+        update(previous => previous.filter(item => item.id !== id));
+    }
+    function notify(message: string, tone: Tone = "info", duration = 3000) {
+        const id = next.current++;
+        update(previous => [...previous, { id, message, tone, duration }]);
+        return id;
+    }
+    const toasts = <screen z={100} align={{ horizontal: "right", vertical: "bottom" }}>
+        <vertical>{items.map(item => <Toast key={item.id} {...item} onDismiss={() => dismiss(item.id)} />)}</vertical>
+    </screen>;
+    return { notify, dismiss, toasts };
+}
+
+export type DialogProps = {
+    title: string;
+    children?: Children;
+    width?: number;
+    onClose: () => void;
+    onConfirm?: () => void;
+    confirmLabel?: string;
+};
+
+/** Render alongside the app screen. The modal target contains the keyboard focus. */
+export function Dialog({ title, children, width = 42, onClose, onConfirm, confirmLabel = "Confirm" }: DialogProps) {
+    return <screen z={50} align={{ horizontal: "center", vertical: "middle" }}>
+        <absolute><clickable onClick={onClose} /></absolute>
+        <clickable modal onKey={({ key }) => {
+            if (key !== "Escape") return false;
+            onClose();
+            return true;
+        }}>
+            <box width={Math.min(width, process.stdout.columns || 80)} padding={{ horizontal: 1 }}
+                border={{ type: "double", color: "cyan" }} background={{ color: "black" }}>
+                <vertical gap={(process.stdout.rows || 24) < 12 ? 0 : 1}>
+                    <text bold color="cyan">{title}</text>
+                    <vertical>{children}</vertical>
+                    <horizontal gap={1}>
+                        {!!onConfirm && <Button onClick={onConfirm}>{confirmLabel}</Button>}
+                        <Button onClick={onClose}>{onConfirm ? "Cancel" : "Close"}</Button>
+                    </horizontal>
+                </vertical>
+            </box>
+        </clickable>
+    </screen>;
+}

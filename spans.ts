@@ -49,6 +49,12 @@ export function expand(command: Command, width: number, height: number, depth: n
     if (command.kind === "clickable") {
         spans.push({ left, right, top, bottom, z: r.z, target: command.target, foreground: "", background: "" });
     } else if (command.kind === "text") {
+        let foreground = color(command.color, false, depth);
+        const background = color(command.background, true, depth);
+        if (depth > 1 && (command.bold || command.underline || command.inverse)) {
+            foreground = [command.bold && "1", command.underline && "4", command.inverse && "7", foreground]
+                .filter(Boolean).join(";");
+        }
         for (let y = top; y < bottom; y++) {
             const line = command.lines[y - y0];
             if (!line) continue;
@@ -71,7 +77,7 @@ export function expand(command: Command, width: number, height: number, depth: n
                 }
             }
             if (glyphs.length) spans.push({ left: start, right: start + glyphs.length, top: y, bottom: y + 1,
-                z: r.z, target: r.target, glyphs, foreground: "", background: "" });
+                z: r.z, target: r.target, glyphs, foreground, background });
         }
     } else {
         const glyphs = borders[command.border];
@@ -87,13 +93,15 @@ export function expand(command: Command, width: number, height: number, depth: n
             add(left, y, y + 1, first + (count ? glyphs[4]!.repeat(count - 1) + glyphs[offset + 1] : ""));
         }
         if (top === y0) edge(top, 0);
-        if (bottom - 1 !== y0) edge(bottom - 1, 2);
+        const last = command.height === undefined ? bottom - 1 : y0 + command.height - 1;
+        if (last < bottom && last >= top && last !== y0) edge(last, 2);
         const y = Math.max(top, y0 + 1);
-        if (y < bottom - 1) {
-            if (left === x0) add(left, y, bottom - 1, glyphs[5]!);
+        const end = Math.min(last, bottom);
+        if (y < end) {
+            if (left === x0) add(left, y, end, glyphs[5]!);
             const inner = Math.max(left, x0 + 1);
-            if (command.background && inner < right - 1) add(inner, y, bottom - 1, " ".repeat(right - 1 - inner), "");
-            if (right - 1 !== x0) add(right - 1, y, bottom - 1, glyphs[5]!);
+            if (command.background && inner < right - 1) add(inner, y, end, " ".repeat(right - 1 - inner), "");
+            if (right - 1 !== x0) add(right - 1, y, end, glyphs[5]!);
         }
     }
     return spans;
