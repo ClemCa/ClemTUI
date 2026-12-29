@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
     Accordion, Button, Checkbox, CommandPalette, CreateSignal, Dialog, List, MultiSelect, NavigationMenu,
     RadioGroup, ScrollBox, Select, Slider, Switch, Table, Tabs, TextInput, Toast, TreeView,
-    useEffect, useRef, useSignal, useState, type Component,
+    CreateToasts, type Component, type OnDispose,
 } from "clemtui";
 import { Tree } from "./tree";
 import { Drawer } from "./drawer";
@@ -39,16 +39,13 @@ function mount(page: Component, width = 48, height = 14, depth = 1) {
     };
 }
 
-test("keyed state and effects follow the component through reordering, resize and removal", () => {
+test("keyed setup runs once, keeps state through resize and reordering, and disposes on removal", () => {
     const order = CreateSignal("ab"), logs: string[] = [];
-    function Item({ id }: { id: string }) {
-        const [n, set] = useState(0);
-        const mounts = useRef(0);
-        useEffect(() => {
-            logs.push(`${id}:${++mounts.current}`);
-            return () => { logs.push(`-${id}`); };
-        }, []);
-        return <Button onClick={() => set(n => n + 1)}>{id + n}</Button>;
+    function Item({ id }: { id: string }, onDispose: OnDispose) {
+        const n = CreateSignal(0);
+        logs.push(`+${id}`);
+        onDispose(() => logs.push(`-${id}`));
+        return () => <Button onClick={() => { n.value++; }}>{id + n.value}</Button>;
     }
     function Group() { return [...order.value].map(id => <Item key={id} id={id} />); }
     {
@@ -58,20 +55,49 @@ test("keyed state and effects follow the component through reordering, resize an
         expect(app.render(true)).toBe(" [ b0 ]\n\n›[ a2 ]\n\nend");
         order.value = "b";
         expect(app.render()).toBe("›[ b0 ]\n\nend");
-        expect(logs).toEqual(["a:1", "b:1", "-a"]);
+        expect(logs).toEqual(["+a", "+b", "-a"]);
     }
     expect(logs.at(-1)).toBe("-b");
 });
 
-test("effects clean up before replacement and timed notifications stop on unmount", async () => {
+test("one failed cleanup does not strand callbacks on the same component or its siblings", () => {
+    const closed: string[] = [];
+    function Item({ id }: { id: string }, onDispose: OnDispose) {
+        if (id === "a") onDispose(() => { throw new Error("failed to close a"); });
+        onDispose(() => closed.push(id));
+        return () => <text>{id}</text>;
+    }
+    const tree = new Tree(() => <><Item id="a" /><Item id="b" /></>, {}, () => {});
+    tree.refresh();
+    expect(() => tree.dispose()).toThrow("failed to close a");
+    tree.dispose();
+    expect(closed).toEqual(["a", "b"]);
+});
+
+test("render closures get fresh props and only subscribe to reads in the render", () => {
+    const seed = CreateSignal(2), label = CreateSignal("first");
+    let renders = 0;
+    function Counter(_: { label: string }) {
+        const value = CreateSignal(seed.value);
+        return ({ label }: { label: string }) => {
+            renders++;
+            return <text>{label}: {value}</text>;
+        };
+    }
+    using app = mount(() => <Counter label={label.value} />);
+    seed.value = 42;
+    expect(app.render()).toBe("first: 2");
+    expect(renders).toBe(1);
+    label.value = "second";
+    expect(app.render()).toBe("second: 2");
+    expect(renders).toBe(2);
+});
+
+test("timed notifications cancel their timers on replacement and unmount", async () => {
     const generation = CreateSignal(1);
     const events: string[] = [];
     function Page() {
         const n = generation.value;
-        useEffect(() => {
-            events.push(`start ${n}`);
-            return () => { events.push(`stop ${n}`); };
-        }, [n]);
         return <Toast key={n} message={`Build ${n}`} duration={15} onDismiss={() => events.push(`dismiss ${n}`)} />;
     }
     {
@@ -84,7 +110,18 @@ test("effects clean up before replacement and timed notifications stop on unmoun
         app.render();
     }
     await Bun.sleep(35);
-    expect(events).toEqual(["start 1", "stop 1", "start 2", "dismiss 2", "stop 2", "start 3", "stop 3"]);
+    expect(events).toEqual(["dismiss 2"]);
+});
+
+test("toast queues can be created outside a component and updated independently", () => {
+    const { Toasts, notify, dismiss } = CreateToasts();
+    const id = notify("First", "info", 0);
+    using app = mount(Toasts);
+    expect(app.render()).toContain("First");
+    notify("Second", "success", 0);
+    dismiss(id);
+    expect(app.render()).toContain("Second");
+    expect(app.render()).not.toContain("First");
 });
 
 test("style-only updates repaint existing glyphs and honor plain output", () => {
@@ -228,9 +265,9 @@ test("palette filters by label and dispatches enabled command IDs from the searc
 test("modal traps and restores focus; escape closes, toast dismisses once", async () => {
     let dismissed = 0;
     function Page() {
-        const open = useSignal(false);
+        const open = CreateSignal(false);
         const close = () => { open.value = false; };
-        return <>
+        return () => <>
             <screen><vertical>
                 <Button>First</Button>
                 <Button onClick={() => { open.value = true; }}>Open</Button>

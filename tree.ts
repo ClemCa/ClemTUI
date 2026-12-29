@@ -1,5 +1,4 @@
-import { ElementType, jsx, toText, type Children, type Component, type JSX } from "./jsx-runtime";
-import { disposeHooks, withHooks } from "./hooks";
+import { ElementType, jsx, toText, type Children, type Component, type JSX, type Render } from "./jsx-runtime";
 import { describeError } from "./jsx-dev-runtime";
 import { isSignal, observeSignals, unwrap } from "./signal";
 import { LayoutNode, type LayoutElement } from "./layout";
@@ -64,7 +63,10 @@ class Mounted {
     private pending?: Set<Mounted>;
     output!: LayoutNode;
 
-    constructor(private invalidate: () => void, readonly effects: Array<() => void>, private parent?: Mounted) {}
+    private render?: Render<Record<string, unknown>>;
+    private cleanups?: Array<() => void>;
+
+    constructor(private invalidate: () => void, private parent?: Mounted) {}
 
     private wake = () => {
         if (this.dirty) return;
@@ -126,13 +128,31 @@ class Mounted {
             for (const [index, element] of elements.entries()) {
                 const match = element.key === undefined ? previous[index] : keyed.get(element.key);
                 const child = match && matches(match.input!, element) && retired.delete(match)
-                    ? match : new Mounted(this.invalidate, this.effects, this);
+                    ? match : new Mounted(this.invalidate, this);
                 this.children.push(child);
                 child.refresh(element, force);
             }
         } finally {
-            for (const child of retired) child.dispose();
+            if (retired.size) Mounted.disposeAll(retired);
         }
+    }
+
+    private evaluate(input: JSX.Node<ElementType.Component>) {
+        const observer = this.componentObserver ??= observeSignals(this.wake);
+        const { component, props } = input;
+        if (!this.render) {
+            // A direct JSX component executes again on every invalidation.
+            // Release resources from that execution before replacing them.
+            if (this.cleanups) reportErrors(this.cleanup());
+            const value = observer.render(() => component(props, cleanup => {
+                (this.cleanups ??= []).push(cleanup);
+            }));
+            if (typeof value !== "function") return output(value);
+            this.render = value;
+        }
+        // Clear setup-only reads before tracking the retained render function.
+        const render = this.render;
+        return observer.render(() => output(render(props)));
     }
 
     refresh(input = this.input!, force = false) {
@@ -144,9 +164,8 @@ class Mounted {
         this.dirty = false;
         if (input.type === ElementType.Component) {
             if (evaluate) {
-                const observer = this.componentObserver ??= observeSignals(this.wake);
                 let result: JSX.Element;
-                try { result = observer.render(() => withHooks(this, !previous, () => output(input.component(input.props)))); }
+                try { result = this.evaluate(input); }
                 catch (error) { throw describeError(input, error); }
                 this.reconcile([result], force);
             } else if (pending) {
@@ -178,13 +197,34 @@ class Mounted {
         }
     }
 
-    dispose() {
+    private cleanup(errors: unknown[] = []) {
+        const cleanups = this.cleanups;
+        this.cleanups = undefined;
+        if (cleanups) for (const cleanup of cleanups) {
+            try { cleanup(); }
+            catch (error) { errors.push(error); }
+        }
+        return errors;
+    }
+
+    private dispose(errors: unknown[]) {
         this.componentObserver?.clear();
         for (const binding of this.bindings) binding.observer.clear();
-        for (const child of this.children) child.dispose();
-        disposeHooks(this);
+        for (const child of this.children) child.dispose(errors);
+        this.cleanup(errors);
         this.pending = undefined;
     }
+
+    static disposeAll(nodes: Iterable<Mounted>) {
+        const errors: unknown[] = [];
+        for (const node of nodes) node.dispose(errors);
+        reportErrors(errors);
+    }
+}
+
+function reportErrors(errors: unknown[]) {
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Component cleanup failed");
 }
 
 export class Tree {
@@ -192,15 +232,14 @@ export class Tree {
     private readonly page: JSX.Node<ElementType.Component>;
 
     constructor(component: Component, props: object, invalidate: () => void) {
-        this.root = new Mounted(invalidate, []);
+        this.root = new Mounted(invalidate);
         this.page = { type: ElementType.Component, component, props: props as Record<string, unknown>, key: undefined };
     }
 
     refresh(resize = false) {
         this.root.refresh(this.page, resize);
-        for (const run of this.root.effects.splice(0)) run();
         return this.root.output;
     }
 
-    dispose() { this.root.dispose(); }
+    dispose() { Mounted.disposeAll([this.root]); }
 }

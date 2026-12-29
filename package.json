@@ -11,6 +11,7 @@
     "sample": "bun run sample.tsx",
     "gallery": "bun run gallery.tsx",
     "framerate": "bun run framerate.tsx",
+    "bounce": "bun run bounce.tsx",
     "typecheck": "bun check"
   },
   "devDependencies": {

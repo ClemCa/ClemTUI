@@ -3,7 +3,9 @@ import type { ClickHandlers } from "./mouse";
 
 export const Fragment = Symbol("clemtui.fragment");
 export type Children = JSX.Element | string | number | null | undefined | boolean | readonly Children[];
-export type Component<P = any> = (props: P) => Children;
+export type OnDispose = (cleanup: () => void) => void;
+export type Render<P> = (props: P) => Children;
+export type Component<P = any> = (props: P, onDispose: OnDispose) => Children | Render<P>;
 export type TextStyle = { color?: string; background?: string; bold?: boolean; underline?: boolean; inverse?: boolean };
 
 export enum ElementType {

@@ -1,7 +1,6 @@
 import { Button, read } from "./controls";
-import { useEffect, useRef, useSignal, useState } from "./hooks";
-import { SetSignal } from "./signal";
-import type { Children } from "./jsx-runtime";
+import { CreateSignal, SetSignal } from "./signal";
+import type { Children, OnDispose } from "./jsx-runtime";
 
 const tones = {
     info: { color: "cyan", icon: "i" },
@@ -47,15 +46,22 @@ export function ProgressBar({ value, max = 100, width = 20, color = "green" }: {
     return <text color={color}>{"█".repeat(filled)}{"░".repeat(size - filled)} {String(Math.round(fraction * 100)).padStart(3)}%</text>;
 }
 
-export function Spinner({ label, interval = 100, color = "cyan" }: { label?: string; interval?: number; color?: string }) {
-    const frame = useSignal(0);
-    const delay = read(interval);
-    useEffect(() => {
-        if (delay <= 0 || !process.stdout.isTTY || process.env.TERM === "dumb") return;
-        const timer = setInterval(() => { frame.value = (frame.value + 1) % 4; }, delay);
-        return () => clearInterval(timer);
-    }, [delay]);
-    return <text color={color}>{() => "◐◓◑◒"[frame.value]} {label}</text>;
+type SpinnerProps = { label?: string; interval?: number; color?: string };
+export function Spinner(_: SpinnerProps, onDispose: OnDispose) {
+    const frame = CreateSignal(0);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let delay = 0;
+    onDispose(() => clearInterval(timer));
+    return ({ label, interval = 100, color = "cyan" }: SpinnerProps) => {
+        if (read(interval) !== delay) {
+            clearInterval(timer);
+            delay = read(interval);
+            if (delay > 0 && process.stdout.isTTY && process.env.TERM !== "dumb") {
+                timer = setInterval(() => { frame.value = (frame.value + 1) % 4; }, delay);
+            }
+        }
+        return <text color={color}>{() => "◐◓◑◒"[frame.value]} {label}</text>;
+    };
 }
 
 export type ToastProps = {
@@ -66,47 +72,54 @@ export type ToastProps = {
 };
 
 /** Mount a new keyed toast for each notification. Zero duration makes it sticky. */
-export function Toast({ message, tone = "info", duration = 3000, onDismiss }: ToastProps) {
-    const dismissed = useSignal(false);
-    const callback = useRef(onDismiss);
-    callback.current = onDismiss;
+export function Toast(_: ToastProps, onDispose: OnDispose) {
+    const dismissed = CreateSignal(false);
+    let callback: ToastProps["onDismiss"];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = 0;
+    onDispose(() => clearTimeout(timer));
     function dismiss() {
         if (dismissed.value) return;
+        clearTimeout(timer);
         SetSignal(dismissed, true);
-        callback.current?.();
+        callback?.();
     }
-    const delay = read(duration);
-    const hidden = dismissed.value;
-    useEffect(() => {
-        if (hidden || delay <= 0) return;
-        const timer = setTimeout(dismiss, delay);
-        timer.unref();
-        return () => clearTimeout(timer);
-    }, [delay, hidden]);
-    if (hidden) return null;
-    return <clickable onClick={dismiss}>
-        <box border={{ type: "round", color: tones[read(tone)].color }} background={{ color: "black" }}
-            padding={{ horizontal: 1 }}>
-            <Alert tone={tone}>{message}</Alert>
-        </box>
-    </clickable>;
+    return ({ message, tone = "info", duration = 3000, onDismiss }: ToastProps) => {
+        if (dismissed.value) return null;
+        callback = onDismiss;
+        if (read(duration) !== delay) {
+            clearTimeout(timer);
+            delay = read(duration);
+            if (delay > 0) timer = setTimeout(dismiss, delay).unref();
+        }
+        return <clickable onClick={dismiss}>
+            <box border={{ type: "round", color: tones[read(tone)].color }} background={{ color: "black" }}
+                padding={{ horizontal: 1 }}>
+                <Alert tone={tone}>{message}</Alert>
+            </box>
+        </clickable>;
+    };
 }
 
-export function useToasts() {
-    const next = useRef(0);
-    const [items, update] = useState<(ToastProps & { id: number })[]>([]);
+export function CreateToasts() {
+    let next = 0;
+    const items = CreateSignal(new Map<number, ToastProps>());
     function dismiss(id: number) {
-        update(previous => previous.filter(item => item.id !== id));
+        const remaining = new Map(items);
+        if (remaining.delete(id)) SetSignal(items, remaining);
     }
     function notify(message: string, tone: Tone = "info", duration = 3000) {
-        const id = next.current++;
-        update(previous => [...previous, { id, message, tone, duration }]);
+        const id = next++;
+        SetSignal(items, new Map(items).set(id, { message, tone, duration }));
         return id;
     }
-    const toasts = <screen z={100} align={{ horizontal: "right", vertical: "bottom" }}>
-        <vertical>{items.map(item => <Toast key={item.id} {...item} onDismiss={() => dismiss(item.id)} />)}</vertical>
-    </screen>;
-    return { notify, dismiss, toasts };
+    function Toasts() {
+        return <screen z={100} align={{ horizontal: "right", vertical: "bottom" }}>
+            <vertical>{Array.from(items, ([id, props]) =>
+                <Toast key={id} {...props} onDismiss={() => dismiss(id)} />)}</vertical>
+        </screen>;
+    }
+    return { notify, dismiss, Toasts };
 }
 
 export type DialogProps = {

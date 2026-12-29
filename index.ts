@@ -1,9 +1,8 @@
 export { CreateSignal, DerivedSignal, SetSignal, type Signal, type WritableSignal } from "./signal";
 export { CreateTUI, type TUI } from "./tui";
 export type { ClickEvent, PointerEvent } from "./mouse";
-export type { Component, Children, JSX, TextStyle } from "./jsx-runtime";
+export type { Component, Children, JSX, TextStyle, OnDispose, Render } from "./jsx-runtime";
 export type { KeyEvent } from "./keyboard";
-export { useSignal, useState, useRef, useMemo, useCallback, useEffect } from "./hooks";
 export {
     Button, Checkbox, Switch, Slider, Accordion, ScrollBox,
     type ControlProps, type ButtonProps, type CheckboxProps, type SliderProps, type AccordionProps, type ScrollBoxProps,
@@ -18,6 +17,6 @@ export {
     type TreeItem, type TreeViewProps, type CommandPaletteProps,
 } from "./views";
 export {
-    Alert, Badge, Divider, Panel, StatusBar, ProgressBar, Spinner, Dialog, Toast, useToasts,
+    Alert, Badge, Divider, Panel, StatusBar, ProgressBar, Spinner, Dialog, Toast, CreateToasts,
     type DialogProps, type ToastProps, type Tone,
 } from "./feedback";

@@ -11,15 +11,18 @@ to move focus, arrows to change tabs or navigate a group, and Enter or Space
 to activate an item. Try filtering **Tasks**, expanding **Form → Advanced**,
 or opening **Menu → Commands**. Ctrl+C exits.
 
-Run the simulated build monitor in a terminal (Ctrl+C to exit):
+Run **Night Market**, an in-memory event planner (Ctrl+C to exit):
 
 ```bash
 bun run sample
 ```
 
-Click a stage to inspect its command and live progress. The build continues
-behind the dialog. Click **Close** or anywhere outside it to return. Use
-**Pause**/**Resume** to control the timer or **Restart** to start a new build.
+Search and sort the task table, or switch on **Open only**. Click a row or
+press Enter to edit it. With the rows focused, use arrows to move and Space
+to toggle completion. **New** opens a blank task. **Crews** shows progress
+and urgent work; **Log** records your changes. **Commands** opens a searchable
+palette with navigation, filter reset and deletion. Changes last for the
+session. Wider terminals also show a crew filter and task actions.
 
 `bun run framerate` stress-tests nested components and derived signals with
 full-screen ASCII noise. Each `Split` component divides its text into two
@@ -29,8 +32,15 @@ terminal cell has a single-character signal and its own `<text>` element.
 for comparison.
 
 The top-left counter measures rendering throughput over half-second intervals,
-independent of the display's refresh rate. Ctrl+C exits. Redirected output
-prints just one frame.
+independent of the display's refresh rate.
+
+`bun run bounce` starts with eight overlapping widgets bouncing off the
+terminal edges at different speeds. Each changes its content every second.
+The count doubles every five seconds. The benchmark measures completed
+frames over intervals of at least one second, including terminal output
+backpressure. At 1 FPS or below it restores the terminal and prints the
+final widget count, FPS and elapsed time. Ctrl+C stops either benchmark
+early. Redirecting output prints one frame.
 
 To type check:
 
@@ -46,13 +56,13 @@ Use `"jsx": "react-jsx"` and `"jsxImportSource": "clemtui"` in `tsconfig.json`.
 Save this example as a `.tsx` file and run it with Bun:
 
 ```tsx
-import { Button, Checkbox, CreateTUI, Panel, TextInput, useSignal, useToasts } from "clemtui";
+import { Button, Checkbox, CreateSignal, CreateToasts, CreateTUI, Panel, TextInput } from "clemtui";
 
 function Settings() {
-    const name = useSignal("demo");
-    const tests = useSignal(true);
-    const { notify, toasts } = useToasts();
-    return <>
+    const name = CreateSignal("demo");
+    const tests = CreateSignal(true);
+    const { notify, Toasts } = CreateToasts();
+    return () => <>
         <screen>
             <Panel title="Project" width={36}>
                 <TextInput value={name} onChange={s => { name.value = s; }} />
@@ -62,7 +72,7 @@ function Settings() {
                 </Button>
             </Panel>
         </screen>
-        {toasts}
+        <Toasts />
     </>;
 }
 
@@ -74,18 +84,29 @@ for arbitrary content or `Component<Props>` to type a component. Components
 can return elements, fragments, arrays, strings, numbers, or `null`. Stacks
 lay out fragment children individually. Sibling screens can overlap.
 
-Call hooks at the top level, in the same order on every render:
+Return JSX directly for a simple component. To keep local state, return a
+render function. The outer function runs once per mount. Its variables stay
+alive through updates, keyed moves and resizes. Use ordinary variables for
+bookkeeping and `CreateSignal` for values that should update the display.
 
-- `useSignal(initial)` retains a writable signal for this instance.
-- `useState(initial)` returns a plain value and a stable setter. The setter
-  accepts a replacement or a function of the previous value.
-- `useRef(initial)` retains a mutable `.current` without scheduling updates.
-- `useMemo(fn, deps)` caches a result; `useCallback(fn, deps)` retains a
-  function. Dependencies compare with `Object.is`. Use `signal.value` to
-  depend on the primitive value, or `.derived()` for reactive calculations.
-- `useEffect(setup, deps)` runs after tree reconciliation. Return a cleanup
-  function to run before the next setup and on removal or app shutdown.
-  `[]` runs once per mount; omitting dependencies runs after each execution.
+The outer function receives initial props. The render function receives the
+latest props, and only its reactive reads drive subsequent renders. For a
+timer or listener, register cleanup with the second argument to setup:
+
+```tsx
+import { CreateSignal, type Component } from "clemtui";
+
+const Clock: Component<{ label: string }> = (_, onDispose) => {
+    const seconds = CreateSignal(0);
+    const timer = setInterval(() => { seconds.value++; }, 1000);
+    onDispose(() => clearInterval(timer));
+    return ({ label }) => <text>{label}: {seconds}s</text>;
+};
+```
+
+Removing the clock, changing its key or stopping the app runs its cleanup.
+For a component returning JSX directly, cleanup also runs before the next
+execution of that component.
 
 ## Built-in components
 
@@ -112,7 +133,7 @@ signal as a controlled value keeps ownership of writes with the caller.
 | `Badge`, `Alert` | Short labels and messages. `tone` is `info`, `success`, `warning` or `error`. |
 | `ProgressBar`, `Spinner` | Numeric `value` out of `max` (default 100), or an animated `label` with an `interval` in milliseconds. |
 | `Dialog`, `CommandPalette` | Mount beside the main screen. Both contain focus and call `onClose` on Escape. Dialogs accept `onConfirm`; the palette filters `options` and calls `onSelect`. |
-| `Toast`, `useToasts()` | Render one keyed message or mount the hook's `toasts` beside the main screen. `notify(message, tone, duration)` returns an ID for `dismiss(id)`. Click to dismiss; duration 0 keeps it visible. |
+| `Toast`, `CreateToasts()` | Render one keyed message or create a queue and mount its `<Toasts />` beside the main screen. `notify(message, tone, duration)` returns an ID for `dismiss(id)`. Click to dismiss; duration 0 keeps it visible. |
 
 Choice controls take `options` as strings or `{ value, label, disabled?, content? }`
 objects with unique string values. `onNavigate` reports cursor movement,
