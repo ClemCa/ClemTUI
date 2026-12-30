@@ -1,12 +1,13 @@
 import { CreateSignal, isSignal, SetSignal, unwrap, type WritableSignal } from "./signal";
 import type { Children, JSX } from "./jsx-runtime";
-import type { KeyEvent } from "./keyboard";
+import type { KeyEvent, Navigation } from "./keyboard";
 import type { ClickEvent } from "./mouse";
 
 export type ControlProps = {
     disabled?: boolean;
     autoFocus?: boolean;
     color?: string;
+    navigation?: Navigation;
     onKey?: (event: KeyEvent) => boolean | void;
     onFocus?: () => void;
     onBlur?: () => void;
@@ -34,8 +35,10 @@ export function createControl() {
     return function bind(props: ControlProps, key: (event: KeyEvent) => boolean | void, click?: (event: ClickEvent) => void) {
         const disabled = read(props.disabled) ?? false;
         const active = !disabled && focused.value;
+        const hovered = !disabled && hover.value;
         const handlers = {
             focusable: !disabled, autoFocus: props.autoFocus,
+            navigation: disabled ? undefined : props.navigation,
             onFocus() { focused.value = true; props.onFocus?.(); },
             onBlur() { focused.value = false; props.onBlur?.(); },
             onHoverEnter() { hover.value = true; },
@@ -44,9 +47,9 @@ export function createControl() {
             onClick: disabled ? undefined : click,
         };
         return {
-            handlers, active, disabled,
-            mark: disabled ? "×" : active ? "›" : hover.value ? "·" : " ",
-            color: disabled ? undefined : hover.value ? "yellow" : props.color ?? "cyan",
+            handlers, active, hovered, disabled,
+            mark: disabled ? "×" : active ? "›" : hovered ? "·" : " ",
+            color: disabled ? undefined : hovered ? "yellow" : props.color ?? "cyan",
         };
     };
 }
@@ -66,7 +69,7 @@ export function Button(_: ButtonProps) {
             return true;
         }, props.onClick);
         const content = props.children ?? props.label ?? "";
-        const style = { color: control.color, bold: control.active, inverse: control.active };
+        const style = { color: control.color, bold: control.active, inverse: control.active, underline: control.hovered };
         return <clickable {...control.handlers} disabled={control.disabled}>
             {typeof content === "object" && !isSignal(content)
                 ? <horizontal><text {...style}>{control.mark}[ </text>{content}<text {...style}> ]</text></horizontal>
@@ -99,7 +102,7 @@ function Toggle(initial: ToggleProps) {
         return <clickable {...control.handlers}>
             <horizontal>
                 <text color={control.color} bold={control.active}>{control.mark}{icon} </text>
-                <text underline={control.active}>{props.children ?? props.label}</text>
+                <text underline={control.active || control.hovered}>{props.children ?? props.label}</text>
             </horizontal>
         </clickable>;
     };
@@ -127,14 +130,14 @@ export function Slider(initial: SliderProps) {
         const control = bind(props, ({ key }) => {
             if (key === "Home") move(min);
             else if (key === "End") move(max);
-            else if (key === "ArrowRight" || key === "ArrowUp") move(value + step);
-            else if (key === "ArrowLeft" || key === "ArrowDown") move(value - step);
+            else if (key === "ArrowRight" && value < max) move(value + step);
+            else if (key === "ArrowLeft" && value > min) move(value - step);
             else return false;
             return true;
         }, ({ localX }) => move(localX >= width ? max
             : min + Math.round((localX - 1) * (max - min) / (width - 1) / step) * step));
         return <clickable {...control.handlers}>
-            <text color={control.color} bold={control.active}>{control.mark}{"━".repeat(position)}●{"─".repeat(width - position - 1)} {value}</text>
+            <text color={control.color} bold={control.active} underline={control.hovered}>{control.mark}{"━".repeat(position)}●{"─".repeat(width - position - 1)} {value}</text>
         </clickable>;
     };
 }
@@ -152,14 +155,14 @@ export function Accordion(initial: AccordionProps) {
         const toggle = () => change(!open);
         const control = bind(props, event => {
             if (activate(event)) toggle();
-            else if (event.key === "ArrowRight") change(true);
-            else if (event.key === "ArrowLeft") change(false);
+            else if (event.key === "ArrowRight" && !open) change(true);
+            else if (event.key === "ArrowLeft" && open) change(false);
             else return false;
             return true;
         }, toggle);
         return <vertical>
             <clickable {...control.handlers}>
-                <text color={control.color} bold={control.active}>{control.mark}{open ? "▾ " : "▸ "}{props.title}</text>
+                <text color={control.color} bold={control.active} underline={control.hovered}>{control.mark}{open ? "▾ " : "▸ "}{props.title}</text>
             </clickable>
             {open && <vertical padding={{ left: 3 }}>{props.children}</vertical>}
         </vertical>;
@@ -185,8 +188,8 @@ export function ScrollBox(initial: ScrollBoxProps) {
         const control = bind(props, ({ key }) => {
             if (key === "Home") scroll(0);
             else if (key === "End") scroll(limit);
-            else if (key === "ArrowUp") scroll(offset - 1);
-            else if (key === "ArrowDown") scroll(offset + 1);
+            else if (key === "ArrowUp" && offset > 0) scroll(offset - 1);
+            else if (key === "ArrowDown" && offset < limit) scroll(offset + 1);
             else if (key === "PageUp") scroll(offset - height);
             else if (key === "PageDown") scroll(offset + height);
             else return false;

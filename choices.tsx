@@ -26,7 +26,10 @@ function Choices(initial: GroupProps) {
     const first = read(initial.options).map(option).find(item => !read(item.disabled));
     const local = CreateSignal(read(initial.defaultValue) ?? first?.value ?? "");
     const cursor = CreateSignal<string | undefined>(undefined);
+    const hover = CreateSignal<string | undefined>(undefined);
     const expanded = CreateSignal(false);
+    let start = 0;
+    let lastChosen: string | undefined;
     return (props: GroupProps) => {
         const { mode } = props;
         const options = read(props.options).map(option);
@@ -35,17 +38,37 @@ function Choices(initial: GroupProps) {
         const horizontal = mode === "tabs", dropdown = mode === "select";
         const open = dropdown && expanded.value && !read(props.disabled);
         const follows = mode !== "list" && !dropdown;
-        const chosen = enabled.find(item => item.value === selected) ?? enabled[0];
-        const current = (!follows && (!dropdown || open) && enabled.find(item => item.value === cursor.value)) || chosen;
+        const find = (value: string | undefined) => value === undefined ? undefined : enabled.find(item => item.value === value);
+        const chosen = find(selected) ?? enabled[0];
+        const browsing = !dropdown || open;
+        // A controlled selection can move from outside this group (for example
+        // the search field in a command palette). Give that update priority.
+        if (lastChosen !== chosen?.value) {
+            lastChosen = chosen?.value;
+            if (hover.value !== lastChosen) hover.value = undefined;
+            if (cursor.value !== lastChosen) cursor.value = undefined;
+        }
+        const preview = browsing && !read(props.disabled) ? find(hover.value) : undefined;
+        const navigated = browsing && !follows ? find(cursor.value) : undefined;
+        const current = preview ?? navigated ?? chosen;
         const page = Math.max(1, Math.floor(props.height ?? (dropdown ? 5 : options.length)));
         const index = current ? options.indexOf(current) : 0;
-        const start = horizontal ? 0 : Math.max(0, Math.min(options.length - page, index - Math.floor(page / 2)));
+        // Only scroll when the cursor leaves the viewport. Centering it on
+        // every move would slide a different row under the pointer.
+        start = horizontal ? 0 : Math.max(0, index - page + 1, Math.min(start, index, options.length - page));
         const visible = horizontal ? options : options.slice(start, start + page);
 
+        function point(item: typeof options[number]) {
+            if (hover.value === item.value) return;
+            hover.value = item.value;
+            if (!follows) cursor.value = item.value;
+            props.onNavigate?.(item.value);
+        }
         function select(item = current) {
             if (!item || read(item.disabled) || read(props.disabled)) return;
             cursor.value = item.value;
-            props.onNavigate?.(item.value);
+            if (hover.value !== item.value) props.onNavigate?.(item.value);
+            hover.value = undefined;
             change(item.value);
             props.onSelect?.(item.value);
             expanded.value = false;
@@ -53,25 +76,31 @@ function Choices(initial: GroupProps) {
         function move(next: number) {
             const item = enabled[Math.max(0, Math.min(enabled.length - 1, next))];
             if (!item) return;
+            hover.value = undefined;
             cursor.value = item.value;
             props.onNavigate?.(item.value);
             if (follows || (dropdown && !open)) change(item.value);
         }
         function toggle() {
+            hover.value = undefined;
             cursor.value = chosen?.value ?? "";
             expanded.value = !open;
         }
         const position = current ? enabled.indexOf(current) : 0;
         const control = bind({ ...props, disabled: read(props.disabled) || !enabled.length,
-            onBlur() { expanded.value = false; props.onBlur?.(); },
+            onBlur() { hover.value = undefined; expanded.value = false; props.onBlur?.(); },
         }, event => {
             const { key } = event;
-            if (key === "Home") move(0);
+            if (key === (horizontal ? "ArrowRight" : "ArrowDown")) {
+                if (position === enabled.length - 1) return false;
+                move(position + 1);
+            } else if (key === (horizontal ? "ArrowLeft" : "ArrowUp")) {
+                if (position === 0) return false;
+                move(position - 1);
+            } else if (key === "Home") move(0);
             else if (key === "End") move(enabled.length - 1);
             else if (key === "PageUp") move(position - page);
             else if (key === "PageDown") move(position + page);
-            else if (key === "ArrowDown" || key === "ArrowRight") move(position + 1);
-            else if (key === "ArrowUp" || key === "ArrowLeft") move(position - 1);
             else if (key === "Escape" && open) toggle();
             else if (activate(event)) {
                 if (dropdown && !open) toggle();
@@ -80,15 +109,23 @@ function Choices(initial: GroupProps) {
             return true;
         });
 
+        // Give short labels the same hit area without padding the text, which
+        // would wrap onto extra lines in a narrow terminal.
+        const rowWidth = horizontal ? undefined : visible.reduce((width, item) =>
+            Math.max(width, Bun.stringWidth(read(item.label))), 0) + (mode === "radio" ? 5 : 3);
         const rows = visible.map(item => {
             const selected = chosen === item, active = current === item;
+            const pointed = preview === item;
             const disabled = control.disabled || read(item.disabled);
-            const mark = disabled ? "×" : active ? control.mark : " ";
+            const mark = disabled ? "×" : pointed && !control.active ? "·" : active ? control.mark : " ";
             const prefix = mode === "radio" ? (selected ? "(●) " : "( ) ")
                 : horizontal ? (selected ? "[ " : "  ") : selected ? "◆ " : "  ";
-            return <clickable key={item.value} onClick={disabled ? undefined : () => select(item)}>
-                <text color={disabled ? undefined : active || selected ? control.color : undefined}
-                    inverse={control.active && active} bold={selected}>
+            return <clickable key={item.value} width={rowWidth} disabled={disabled} focusOnHover navigationOrigin={active}
+                onPointerMove={() => point(item)}
+                onHoverLeave={() => { if (hover.value === item.value) hover.value = undefined; }}
+                onClick={() => select(item)}>
+                <text color={disabled ? undefined : pointed ? "yellow" : active || selected ? control.color : undefined}
+                    inverse={pointed || (control.active && active)} bold={selected}>
                     {mark}{prefix}{item.label}{horizontal ? (selected ? " ]" : "  ") : ""}
                 </text>
             </clickable>;
@@ -102,8 +139,9 @@ function Choices(initial: GroupProps) {
             <clickable {...control.handlers} onWheel={control.disabled || horizontal ? undefined : delta => move(position + delta)}>
                 {horizontal ? <horizontal>{rows.length ? rows : empty}</horizontal>
                     : dropdown ? <vertical>
-                        <clickable onClick={control.disabled ? undefined : toggle}>
-                            <text color={control.color} bold={control.active}>{control.mark}[ {chosen?.label ?? props.empty ?? "No options"} {open ? "▴" : "▾"} ]</text>
+                        <clickable disabled={control.disabled} focusOnHover onClick={toggle}
+                            onHoverEnter={control.handlers.onHoverEnter} onHoverLeave={control.handlers.onHoverLeave}>
+                            <text color={control.color} bold={control.active} underline={control.hovered}>{control.mark}[ {chosen?.label ?? props.empty ?? "No options"} {open ? "▴" : "▾"} ]</text>
                         </clickable>
                         {open && body}
                     </vertical> : body}

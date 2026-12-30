@@ -3,6 +3,7 @@ import { read, createControl, type ControlProps } from "./controls";
 import { Dialog } from "./feedback";
 import { CreateSignal, SetSignal } from "./signal";
 import { TextInput } from "./input";
+import type { Navigation } from "./keyboard";
 
 export type TreeItem = { id: string; label: string; children?: readonly TreeItem[] };
 export type TreeViewProps = ControlProps & {
@@ -39,7 +40,8 @@ export function TreeView(initial: TreeViewProps) {
                 if (onKey?.(event)) return true;
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return false;
                 const row = rows.find(row => row.value === cursor.value) ?? rows[0];
-                if (row?.branch && expanded.has(row.value) === (event.key === "ArrowLeft")) toggle(row.value);
+                if (!row?.branch || expanded.has(row.value) !== (event.key === "ArrowLeft")) return false;
+                toggle(row.value);
                 return true;
             }}
             onSelect={id => {
@@ -85,7 +87,7 @@ function Header(_: HeaderProps) {
         const label = mark + cell(column.label, Math.max(0, width - mark.length - direction.length), column.right) + direction;
         if (!sort) return <text bold color="cyan">{label}</text>;
         return <clickable {...control.handlers}>
-            <text color={control.color} bold inverse={control.active}>{label}</text>
+            <text color={control.color} bold inverse={control.active} underline={control.hovered}>{label}</text>
         </clickable>;
     };
 }
@@ -118,6 +120,7 @@ export function Table(_: TableProps) {
 
 export type CommandPaletteProps = {
     options: readonly Option[];
+    navigation?: Navigation;
     title?: string;
     onSelect: (value: string) => void;
     onClose: () => void;
@@ -125,14 +128,14 @@ export type CommandPaletteProps = {
 
 export function CommandPalette(_: CommandPaletteProps) {
     const query = CreateSignal(""), current = CreateSignal("");
-    return ({ options, title = "Commands", onSelect, onClose }: CommandPaletteProps) => {
+    return ({ options, title = "Commands", navigation, onSelect, onClose }: CommandPaletteProps) => {
         const matches = read(options).map(option).filter(item => item.label.toLowerCase().includes(query.value.toLowerCase()));
-        const enabled = matches.filter(item => !item.disabled);
+        const enabled = matches.filter(item => !read(item.disabled));
         const index = Math.max(0, enabled.findIndex(item => item.value === current.value));
         const active = enabled[index];
         const width = Math.min(process.stdout.columns || 80, 52);
         function choose(value: string) { onSelect(value); onClose(); }
-        return <Dialog title={title} width={width} onClose={onClose}>
+        return <Dialog title={title} width={width} navigation={navigation} onClose={onClose}>
             <TextInput autoFocus placeholder="Search commands" width={width - 7} value={query}
                 onChange={value => { query.value = value; current.value = ""; }}
                 onKey={({ key }) => {
@@ -144,7 +147,7 @@ export function CommandPalette(_: CommandPaletteProps) {
                 onSubmit={() => { if (active) choose(active.value); }} />
             <NavigationMenu options={matches} height={Math.max(1, Math.min(7, (process.stdout.rows || 24) - 9))}
                 value={active?.value ?? ""} empty="No matching commands"
-                onChange={id => { current.value = id; }} onSelect={choose} />
+                onNavigate={id => { current.value = id; }} onSelect={choose} />
         </Dialog>;
     };
 }

@@ -34,6 +34,7 @@ function mount(page: Component, width = 48, height = 14, depth = 1) {
     render();
     return {
         render, send,
+        hover(x: number, y: number) { return send(`\x1b[<35;${x};${y}M`); },
         click(x: number, y: number) { return send(`\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`); },
         [Symbol.dispose]() { input.dispose(); tree.dispose(); },
     };
@@ -202,6 +203,33 @@ test("single-line editing handles Unicode, split keys, paste, masking and submit
     expect(submissions[1]).toBe("B Cé!");
 });
 
+test("held arrows stop at text boundaries and fresh presses move focus in either direction", () => {
+    using app = mount(() => <horizontal>
+        <Button>Before</Button>
+        <TextInput autoFocus defaultValue="猫a" width={5} />
+        <Button>After</Button>
+    </horizontal>);
+    app.send("\x1b[1;1:1D");
+    expect(app.send("\x1b[1;1:2D\x1b[1;1:2D")).toContain("│猫a");
+    expect(app.send("\x1b[1;1:3D")).toContain("│猫a");
+    expect(app.send("\x1b[D")).toContain("›[ Before ]");
+    app.send("\t\x1b[C");
+    expect(app.send("\x1b[1;1:2C\x1b[1;1:2C")).toContain("猫a│");
+    expect(app.send("\x1b[1;1:3C\x1b[1;1:1C")).toContain("›[ After ]");
+});
+
+test("legacy navigation infers rapid repeats until explicit keyboard reports are available", () => {
+    const held: boolean[] = [];
+    const input = new Input(event => held.push(event.held), () => {}, () => {});
+    input.feed("\x1b[D", 0);
+    input.feed("\x1b[D", 35);
+    input.feed("\x1b[D", 200);
+    input.feed("x\x1b[D", 220);
+    input.feed("\x1b[?2u\x1b[D\x1b[1;1:", 230);
+    input.feed("2D\x1b[1;1:3D", 700);
+    expect(held).toEqual([false, true, false, false, false, false, true]);
+});
+
 test("group navigation skips disabled options, keeps the active item visible and commits by value", () => {
     const events: string[] = [];
     const options = ["one", { value: "two", label: "two", disabled: true }, "three", "four"];
@@ -217,6 +245,224 @@ test("group navigation skips disabled options, keeps the active item visible and
     expect(app.send("\t\x1b[6~ ")).toContain("3–4 / 4");
     app.send("\t\x1b[B\t\x1b[F");
     expect(events).toEqual(["three", "four", "three", "four"]);
+});
+
+test("custom navigation can consume, wrap locally, or hand off to spatial and Tab navigation", () => {
+    const calls: string[] = [];
+    function Picker() {
+        const index = CreateSignal(0);
+        return () => <clickable focusable navigation={{
+            left: () => { index.value = (index.value + 2) % 3; },
+            right: () => {
+                if (index.value === 2) return false;
+                index.value++;
+            },
+            tab: () => { calls.push("tab"); },
+            shiftTab: () => false,
+        }}><text>Item {index}</text></clickable>;
+    }
+    using app = mount(() => <horizontal>
+        <Picker />
+        <Button disabled>Skip</Button>
+        <Button navigation={{ left: () => false }}>Next</Button>
+    </horizontal>);
+    expect(app.send("\x1b[D")).toContain("Item 2");
+    expect(app.send("\t")).not.toContain("›[ Next ]");
+    expect(calls).toEqual(["tab"]);
+    expect(app.send("\x1b[C")).toContain("›[ Next ]");
+    expect(app.send("\x1b[D")).not.toContain("›[ Next ]");
+    expect(app.send("\x1b[Z")).toContain("›[ Next ]");
+});
+
+test("Right wraps from Open only to search instead of moving diagonally to Crew", () => {
+    using app = mount(() => <vertical>
+        <horizontal><TextInput width={10} /><Switch>Open only</Switch></horizontal>
+        <horizontal padding={{ left: 32 }}><Button>Crew</Button></horizontal>
+    </vertical>);
+    expect(app.send("\t\x1b[C")).toContain("›[│");
+    expect(app.send("\x1b[D")).toContain("›●─ OFF");
+    expect(app.send("\x1b[B")).toContain("›[ Crew ]");
+});
+
+test("directions use geometry, Tab uses layout order and overrides replace built-in handling", () => {
+    const changes: string[] = [];
+    using app = mount(() => <vertical>
+        <horizontal>
+            <Tabs options={["A", "B"]} navigation={{ right: () => false }} onChange={v => changes.push(v)} />
+            <Button>Side</Button>
+        </horizontal>
+        <horizontal>
+            <Button>Bottom</Button>
+            <Button>End</Button>
+        </horizontal>
+    </vertical>);
+    expect(app.send("\x1b[C")).toContain("›[ Side ]");
+    expect(changes).toEqual([]);
+    expect(app.send("\x1b[C")).toContain("›[ A ]");
+    expect(app.send("\x1b[D")).toContain("›[ Side ]");
+    expect(app.send("\t")).toContain("›[ Bottom ]");
+    expect(app.send("\x1b[C")).toContain("›[ End ]");
+    expect(app.send("\x1b[A")).toContain("›[ Side ]");
+});
+
+test("horizontal moves follow the active list row, even after returning from a side control", () => {
+    using app = mount(() => <horizontal gap={2}>
+        <List options={["one", "two", "three"]} />
+        <vertical><Button>First</Button><Button>Middle</Button><Button>Last</Button></vertical>
+    </horizontal>);
+    expect(app.send("\x1b[C")).toContain("›[ First ]");
+    expect(app.send("\x1b[D\x1b[B\x1b[B\x1b[C")).toContain("›[ Last ]");
+});
+
+test("Up and Down leave the selected tab alone and wrap between rows of controls", () => {
+    const changes: string[] = [];
+    using app = mount(() => <vertical>
+        <Tabs options={["Tasks", "Log"]} onChange={id => changes.push(id)} />
+        <Button disabled>Skipped</Button>
+        <TextInput width={12} />
+        <Button>New</Button>
+    </vertical>);
+    const up = "\x1b[A", down = "\x1b[B";
+    expect(app.send(up)).toContain("›[ New ]");
+    expect(app.send(down)).toContain("›[ Tasks ]");
+    expect(app.send(down)).toContain("›[│");
+    expect(app.send(up)).toContain("›[ Tasks ]");
+    expect(changes).toEqual([]);
+    expect(app.send("\x1b[C")).toContain("›[ Log ]");
+    expect(app.send(down + down + down)).toContain("›[ Log ]");
+    expect(changes).toEqual(["Log"]);
+});
+
+test("Tab and vertical arrows enter table rows and return to the originating header", () => {
+    const events: string[] = [];
+    using app = mount(() => <vertical>
+        <TextInput width={20} />
+        <Table sortable columns={[{ label: "Task", width: 10 }, { label: "Crew", width: 6 }]}
+            rows={[{ id: "1", cells: ["First", "Site"] }, { id: "2", cells: ["Second", "Arts"] }]}
+            onNavigate={id => events.push(id)} onSelect={id => events.push(`open ${id}`)} />
+        <Button>New</Button>
+    </vertical>);
+    const up = "\x1b[A", down = "\x1b[B";
+    expect(app.send(down)).toContain("›Task");
+    expect(app.send("\t")).toContain("›Crew");
+    expect(app.send(down)).toContain("›◆ First");
+    expect(app.send(down)).toContain("›  Second");
+    app.send(up);
+    expect(app.send(up)).toContain("›Crew");
+    expect(app.send(up)).toContain("›[│");
+    expect(app.send("\t\t\t")).toContain("›◆ First");
+    expect(app.send("\t")).toContain("›[ New ]");
+    expect(app.send("\x1b[Z")).toContain("›◆ First");
+    app.send(down + "\r");
+    expect(events).toEqual(["2", "1", "2", "2", "open 2"]);
+});
+
+test("moving from tabs to a menu hands keyboard navigation to the hovered row", () => {
+    const events: string[] = [];
+    using app = mount(() => <vertical>
+        <Tabs options={["Form", "Menu"]} onChange={id => events.push(`tab ${id}`)} />
+        <NavigationMenu options={["Mode", "Files", "Builds"]}
+            onChange={id => events.push(`menu ${id}`)} onSelect={id => events.push(`select ${id}`)} />
+        <List options={["one", "two"]} onSelect={id => events.push(`list ${id}`)} />
+    </vertical>);
+    expect(app.hover(4, 3)).not.toContain("›[ Form ]");
+    expect(events).toEqual([]);
+    expect(app.send("\x1b[B")).toContain("›◆ Builds");
+    app.send("\r");
+    app.hover(4, 6);
+    app.send("\r");
+    expect(events).toEqual(["menu Builds", "select Builds", "list two"]);
+    app.send("\t");
+    app.render(true);
+    app.send("\x1b[C");
+    expect(events.at(-1)).toBe("tab Menu");
+});
+
+test("a text input can hand an unhandled arrow to the hovered group", () => {
+    using app = mount(() => <vertical>
+        <TextInput width={10} />
+        <List options={["one", "two", "three"]} />
+    </vertical>);
+    app.hover(4, 3);
+    expect(app.send("\x1b[B")).toContain("›  three");
+    expect(app.send("\x1b[A")).toContain("›  two");
+    expect(app.send("\t")).toContain("│");
+    expect(app.render()).not.toContain("›  two");
+});
+
+test("menu hover previews the entire row without interrupting typing or changing the open panel", () => {
+    const events: string[] = [];
+    using app = mount(() => <vertical>
+        <TextInput width={12} />
+        <NavigationMenu options={[
+            { value: "a", label: "Projects", content: "Project panel" },
+            { value: "b", label: "Git", content: "Git panel" },
+            { value: "c", label: "Hidden", disabled: true },
+        ]} onNavigate={id => events.push(`preview ${id}`)}
+            onChange={id => events.push(`change ${id}`)} onSelect={id => events.push(`select ${id}`)} />
+    </vertical>);
+    const preview = app.hover(10, 3);
+    expect(preview).toContain("·  Git");
+    expect(preview).toContain("◆ Projects");
+    expect(preview).toContain("Project panel");
+    expect(app.send("x")).toContain("x│");
+    app.hover(5, 3);
+    expect(app.hover(4, 4)).not.toContain("·  Git");
+    app.click(4, 4);
+    expect(events).toEqual(["preview b"]);
+    app.hover(4, 3);
+    expect(app.click(10, 3)).toContain("Git panel");
+    expect(events).toEqual(["preview b", "preview b", "change b", "select b"]);
+});
+
+test("hover stays under the pointer and a stationary pointer does not undo keyboard or wheel navigation", () => {
+    const events: string[] = [];
+    using app = mount(() => <List height={3} options={["one", "two", "three", "four", "five"]}
+        onNavigate={id => events.push(id)} onSelect={id => events.push(`select ${id}`)} />);
+    expect(app.hover(4, 3)).toContain("›  three\n  1–3 / 5");
+    expect(app.send("\x1b[B")).toContain("›  four\n  2–4 / 5");
+    expect(app.send("\x1b[<65;4;3M")).toContain("›  five\n  3–5 / 5");
+    app.render(true);
+    expect(events).toEqual(["three", "four", "five"]);
+    app.click(4, 3);
+    expect(events.at(-1)).toBe("select five");
+});
+
+test("disabled rows ignore hover and clicks but still let the list scroll", () => {
+    const events: string[] = [];
+    using app = mount(() => <vertical>
+        <TextInput width={10} />
+        <List height={2} options={["A", { value: "B", label: "B", disabled: true }, "C"]}
+            onNavigate={id => events.push(id)} onSelect={id => events.push(`select ${id}`)} />
+    </vertical>);
+    app.hover(4, 3);
+    app.click(4, 3);
+    expect(app.send("x")).toContain("x│");
+    expect(events).toEqual([]);
+    expect(app.send("\x1b[<65;4;3M")).toContain("2–3 / 3");
+    expect(events).toEqual(["C"]);
+});
+
+test("tabs, radio choices, multi-select and open dropdowns only commit on confirmation", () => {
+    const events: string[] = [];
+    const options = ["A", "B"];
+    using app = mount(() => <vertical>
+        <Tabs options={options} onChange={id => events.push(id)} />
+        <RadioGroup options={options} onChange={id => events.push(id)} />
+        <MultiSelect options={options} onChange={ids => events.push(ids.join())} />
+        <Select options={options} onChange={id => events.push(id)} />
+    </vertical>);
+    expect(app.hover(10, 1)).toContain("[ A ]›  B");
+    expect(app.hover(5, 3)).toContain("›( ) B");
+    expect(app.hover(5, 5)).toContain("›  [ ] B");
+    app.click(3, 6);
+    expect(app.hover(4, 8)).toContain("[ A ▴ ]");
+    expect(events).toEqual([]);
+    expect(app.click(4, 8)).toContain("[ B ▾ ]");
+    expect(app.click(4, 5)).toContain("[✓] B");
+    expect(app.click(4, 3)).toContain("(●) B");
+    expect(app.click(10, 1)).toContain("[ B ]");
+    expect(events).toEqual(["B", "B", "B", "B"]);
 });
 
 test("scrolled children keep clipped hit regions and wheel events reach their viewport", () => {
@@ -250,6 +496,38 @@ test("tree expansion, multi-selection and table sorting retain row identities", 
     expect(sorted.indexOf("fast")).toBeLessThan(sorted.indexOf("slow"));
     app.send("\t\r");
     expect(active).toBe("a");
+});
+
+test("Escape closes the palette even when followed immediately by a mouse report", () => {
+    const open = CreateSignal(false);
+    const close = () => { open.value = false; };
+    using app = mount(() => <>
+        <screen><Button onClick={() => { open.value = true; }}>Commands</Button></screen>
+        {open.value && <CommandPalette options={["One", "Two"]} onSelect={() => {}}
+            onClose={close} />}
+    </>, 60, 20);
+    expect(app.send("\r")).toContain("Search commands");
+    app.send("\x1b");
+    const result = app.send("\x1b[<35;2;2M");
+    expect(result).not.toContain("[<35");
+    expect(result).toBe("›[ Commands ]");
+    expect(app.send("\r\x1b\x1b[B")).toBe("›[ Commands ]");
+});
+
+test("command palette shares the hovered command with the focused search field", () => {
+    const events: string[] = [];
+    using app = mount(() => <CommandPalette options={["Alpha", "Beta", "Gamma"]}
+        onSelect={id => events.push(id)} onClose={() => events.push("closed")} />, 60, 20);
+    const lines = app.render().split("\n");
+    const y = lines.findIndex(line => line.includes("Beta"));
+    const x = lines[y]!.indexOf("Beta");
+    expect(app.hover(x + 1, y + 1)).toContain("·◆ Beta");
+    expect(events).toEqual([]);
+    expect(app.send("\x1b[A")).toContain("◆ Alpha");
+    expect(app.render()).not.toContain("·  Beta");
+    app.hover(x + 2, y + 1);
+    app.send("\r");
+    expect(events).toEqual(["Beta", "closed"]);
 });
 
 test("palette filters by label and dispatches enabled command IDs from the search field", () => {

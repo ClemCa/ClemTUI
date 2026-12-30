@@ -49,8 +49,11 @@ export function TextInput(initial: TextInputProps) {
             const { key, ctrl, text } = event;
             if (key === "Home" || (ctrl && key === "a")) caret.value = 0;
             else if (key === "End" || (ctrl && key === "e")) caret.value = chars.length;
-            else if (key === "ArrowLeft") caret.value = Math.max(0, pos - 1);
-            else if (key === "ArrowRight") caret.value = Math.min(chars.length, pos + 1);
+            else if (key === "ArrowLeft" || key === "ArrowRight") {
+                const next = pos + (key === "ArrowLeft" ? -1 : 1);
+                if (next < 0 || next > chars.length) return event.held;
+                caret.value = next;
+            }
             else if (key === "Backspace") replace(Math.max(0, pos - 1), pos);
             else if (key === "Delete") replace(pos, Math.min(pos + 1, chars.length));
             else if (ctrl && key === "u") replace(0, pos);
@@ -83,8 +86,8 @@ export function TextInput(initial: TextInputProps) {
         const error = read(props.error);
         return <vertical>
             {!!read(props.label) && <text bold>{props.label}</text>}
-            <clickable {...control.handlers}>
-                <text color={error ? "red" : control.color} underline={control.active}>
+            <clickable {...control.handlers} textInput>
+                <text color={error ? "red" : control.color} underline={control.active || control.hovered}>
                     {control.mark}[{line}{" ".repeat(width - cells)}]
                 </text>
             </clickable>

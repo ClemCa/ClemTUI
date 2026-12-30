@@ -119,7 +119,8 @@ export class Terminal {
             input.on("data", onData);
             input.resume();
         }
-        process.stdout.write(enter);
+        // Request repeat/release reports on terminals supporting the Kitty keyboard protocol.
+        process.stdout.write(enter + (this.restoreInput ? "\x1b[>2u\x1b[?u" : ""));
     }
 
     present(frame: Frame) {
@@ -140,6 +141,6 @@ export class Terminal {
         process.off("SIGTERM", this.stop);
         this.enableMouse(false);
         try { this.restoreInput?.(); }
-        finally { process.stdout.write(leave); }
+        finally { process.stdout.write((this.restoreInput ? "\x1b[<u" : "") + leave); }
     }
 }

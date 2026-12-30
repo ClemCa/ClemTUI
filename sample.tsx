@@ -85,6 +85,7 @@ function Planner() {
     const crew = CreateSignal("All");
     const openOnly = CreateSignal(false);
     const selected = CreateSignal("1");
+    const listFocused = CreateSignal(false);
     const editing = CreateSignal("");
     const deleting = CreateSignal("");
     const palette = CreateSignal(false);
@@ -149,6 +150,8 @@ function Planner() {
             <horizontal gap={2}>
                 <Table sortable height={Math.max(1, rows - 3 - gap)} empty="No matching tasks"
                     value={current?.id ?? ""} onNavigate={id => { selected.value = id; }}
+                    onFocus={() => { listFocused.value = true; }}
+                    onBlur={() => { listFocused.value = false; }}
                     onKey={({ key }) => {
                         if (key !== " ") return false;
                         toggle();
@@ -199,7 +202,9 @@ function Planner() {
                         <Button onClick={() => { palette.value = true; }}>Commands</Button>
                         {width >= 60 && <text>{matches.length} matching</text>}
                     </horizontal>
-                    <StatusBar>{width >= 64 ? "Tab: focus   Enter: edit   Space: toggle   Ctrl+C: exit" : "Tab · Arrows · Enter · Ctrl+C"}</StatusBar>
+                    <StatusBar>{listFocused.value
+                        ? width >= 64 ? "Task list   ↑↓ Move   Enter Edit   Space Toggle   Ctrl+C Exit" : "Task list · ↑↓ Move · Enter Edit · ^C"
+                        : width >= 64 ? "Tab: focus   Enter: edit   Space: toggle   Ctrl+C: exit" : "Tab · Arrows · Enter · Ctrl+C"}</StatusBar>
                 </vertical>
             </screen>
             {draft && <Editor key={draft.id} task={draft} close={() => edit("")} save={save} />}

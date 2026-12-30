@@ -7,7 +7,7 @@ bun install
 ```
 
 Explore the built-in controls with `bun run gallery`. Use Tab and Shift+Tab
-to move focus, arrows to change tabs or navigate a group, and Enter or Space
+to move focus, Left/Right to change tabs, Up/Down to move between rows, and Enter or Space
 to activate an item. Try filtering **Tasks**, expanding **Form → Advanced**,
 or opening **Menu → Commands**. Ctrl+C exits.
 
@@ -17,8 +17,9 @@ Run **Night Market**, an in-memory event planner (Ctrl+C to exit):
 bun run sample
 ```
 
-Search and sort the task table, or switch on **Open only**. Click a row or
-press Enter to edit it. With the rows focused, use arrows to move and Space
+Search and sort the task table, or switch on **Open only**. Press Down from
+a column header to enter the rows, or Up from the first row to return to the
+header. Click a row or press Enter to edit it. With the rows focused, use arrows to move and Space
 to toggle completion. **New** opens a blank task. **Crews** shows progress
 and urgent work; **Log** records your changes. **Commands** opens a searchable
 palette with navigation, filter reset and deletion. Changes last for the
@@ -136,9 +137,21 @@ signal as a controlled value keeps ownership of writes with the caller.
 | `Toast`, `CreateToasts()` | Render one keyed message or create a queue and mount its `<Toasts />` beside the main screen. `notify(message, tone, duration)` returns an ID for `dismiss(id)`. Click to dismiss; duration 0 keeps it visible. |
 
 Choice controls take `options` as strings or `{ value, label, disabled?, content? }`
-objects with unique string values. `onNavigate` reports cursor movement,
-`onChange` reports selection changes and `onSelect` reports activation even
-when the selection stays the same. For example:
+objects with unique string values. Hover an enabled option to preview it,
+then click to confirm. Hovering a tab or menu leaves its current panel open.
+Keyboard focus follows the pointer between choice groups, including lists,
+tables, trees and dropdowns. Arrow keys continue from the hovered option.
+Tab and Shift+Tab move focus normally until the mouse moves again.
+
+A focused text input gets first chance to handle typing, caret movement and
+search shortcuts. An unhandled Up, Down, Page Up, Page Down or Enter can
+transfer focus to the hovered group. The command palette keeps typing focus
+in the search field, so Enter can run the highlighted command.
+
+`onNavigate` reports pointer previews and keyboard navigation. Use `onChange`
+for selection changes and `onSelect` for activation, including a click on the
+already selected option. Hover alone calls neither `onChange` nor `onSelect`.
+For example:
 
 ```tsx
 <Tabs options={[
@@ -154,6 +167,53 @@ Custom controls can use `<clickable focusable onKey={...}>`; unhandled keys
 bubble to enclosing clickable regions. `onWheel` receives −1 or +1. Text
 inputs support Home, End, Backspace, Delete, Ctrl+A/E, Ctrl+U/K and bracketed
 paste. Masking only changes what appears on screen.
+
+## Keyboard navigation
+
+`<clickable focusable>` participates automatically. Tab and Shift+Tab cycle
+through visible, enabled controls in layout order. Left/Right only move to
+controls that share at least one row with the current control. Up/Down prefer
+the same column but can move diagonally. Both axes wrap to the opposite edge
+when no eligible control lies in that direction. A modal
+keeps navigation inside it.
+
+Controls handle local moves first. Tabs use Left/Right, vertical choices use
+Up/Down, and a slider uses Left/Right. At an edge, an unhandled arrow moves
+focus. Text inputs move the caret with Left/Right. At either end, release
+and press again to leave the field. Holding an arrow stops at the boundary.
+A group is one Tab stop.
+
+Every `KeyEvent` includes `held: boolean`. Terminals supporting the Kitty
+keyboard protocol can report auto-repeat explicitly. On legacy terminals,
+ClemTUI treats identical navigation keys less than 85 ms apart as repeats.
+Rapid taps can look like a hold, and a delayed first repeat can look like a
+fresh press. Other legacy key events report `held: false`.
+For a custom group, set `navigationOrigin` on the active child `<clickable>`
+to align moves with that row or tab instead of the center of the whole group.
+
+Use the optional `navigation` prop on a built-in control or a custom clickable.
+Its keys are `left`, `right`, `up`, `down`, `tab`, and `shiftTab`. Omit a key
+to keep its usual behavior. A supplied handler replaces that key's local
+handling, including `onKey`. Returning `false` passes it to the parent and
+then automatic navigation. Any other return, including no return, consumes it.
+
+```tsx
+import { CreateSignal, type Navigation } from "clemtui";
+
+function PagePicker() {
+    const page = CreateSignal(1);
+    const navigation: Navigation = {
+        left: () => { page.value = page.value === 1 ? 5 : page.value - 1; },
+        right: () => {
+            if (page.value === 5) return false; // Move focus to the next control.
+            page.value++;
+        },
+    };
+    return () => <clickable focusable navigation={navigation}>
+        <text>Page {page} / 5</text>
+    </clickable>;
+}
+```
 
 ## Signals and component updates
 
@@ -255,6 +315,10 @@ items that can reorder between press and release.
 `onHoverEnter` fires when the pointer enters a target, `onHover` fires on
 entry and movement between cells inside it, and `onHoverLeave` fires when
 it leaves. A redraw can change the hovered target under a stationary pointer.
+Use `onPointerMove` for previews that should respond only to actual mouse
+motion between cells. Redraws, clicks and wheel events don't trigger it.
+Set `focusOnHover` on a clickable to focus it or its nearest focusable parent
+on movement. Custom editors can set `textInput` to keep typing focus as above.
 `app.mousePosition` holds the last reported zero-based `{ x, y }` while
 tracking is active and is `undefined` before the first report.
 

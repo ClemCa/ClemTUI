@@ -1,6 +1,7 @@
 import { Button, read } from "./controls";
 import { CreateSignal, SetSignal } from "./signal";
 import type { Children, OnDispose } from "./jsx-runtime";
+import type { Navigation } from "./keyboard";
 
 const tones = {
     info: { color: "cyan", icon: "i" },
@@ -124,6 +125,7 @@ export function CreateToasts() {
 
 export type DialogProps = {
     title: string;
+    navigation?: Navigation;
     children?: Children;
     width?: number;
     onClose: () => void;
@@ -132,10 +134,10 @@ export type DialogProps = {
 };
 
 /** Render alongside the app screen. The modal target contains the keyboard focus. */
-export function Dialog({ title, children, width = 42, onClose, onConfirm, confirmLabel = "Confirm" }: DialogProps) {
+export function Dialog({ title, children, width = 42, navigation, onClose, onConfirm, confirmLabel = "Confirm" }: DialogProps) {
     return <screen z={50} align={{ horizontal: "center", vertical: "middle" }}>
         <absolute><clickable onClick={onClose} /></absolute>
-        <clickable modal onKey={({ key }) => {
+        <clickable modal navigation={navigation} onKey={({ key }) => {
             if (key !== "Escape") return false;
             onClose();
             return true;

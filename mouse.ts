@@ -1,5 +1,5 @@
 import type { Region } from "./layout";
-import { Focus, type KeyEvent } from "./keyboard";
+import { Focus, type KeyEvent, type Navigation } from "./keyboard";
 
 export type PointerEvent = { x: number; y: number; localX: number; localY: number };
 export type ClickEvent = PointerEvent & {
@@ -8,8 +8,12 @@ export type ClickEvent = PointerEvent & {
 export type ClickHandlers = {
     disabled?: boolean;
     focusable?: boolean;
+    focusOnHover?: boolean;
+    navigationOrigin?: boolean;
+    textInput?: boolean;
     modal?: boolean;
     autoFocus?: boolean;
+    navigation?: Navigation;
     onFocus?: () => void;
     onBlur?: () => void;
     onKey?: (event: KeyEvent) => boolean | void;
@@ -18,6 +22,7 @@ export type ClickHandlers = {
     onHoverEnter?: (event: PointerEvent) => void;
     onHover?: (event: PointerEvent) => void;
     onHoverLeave?: (event: PointerEvent) => void;
+    onPointerMove?: (event: PointerEvent) => void;
     onPress?: (event: PointerEvent) => void;
     onRelease?: (event: PointerEvent) => void;
     onClick?: (event: ClickEvent) => void;
@@ -42,7 +47,7 @@ export class Mouse {
         return this.pointer;
     }
 
-    private move(x: number, y: number) {
+    private move(x: number, y: number, motion = false) {
         const id = x >= 0 && x < this.width && y >= 0 ? this.cells.get(y * this.width + x) : undefined;
         const hit = id === undefined ? undefined : this.targets.get(id);
         const target = hit?.handlers.disabled ? undefined : hit;
@@ -56,8 +61,13 @@ export class Mouse {
             const event = coordinates(target, x, y);
             if (changed) target.handlers.onHoverEnter?.(event);
             target.handlers.onHover?.(event);
+            if (motion && moved) {
+                if (target.handlers.focusOnHover) this.focus.hover(target);
+                target.handlers.onPointerMove?.(event);
+            }
         }
-        return target;
+        // A disabled row can still be inside a scrollable viewport.
+        return hit;
     }
 
     present(cells: Map<number, number>, width: number, targets: Map<number, Target>) {
@@ -81,8 +91,8 @@ export class Mouse {
         this.pending = "";
         for (const match of input.matchAll(/\x1b\[<(\d{1,3});(\d{1,6});(\d{1,6})([Mm])/g)) {
             const x = Number(match[2]) - 1, y = Number(match[3]) - 1;
-            const target = this.move(x, y);
             const button = Number(match[1]) & ~28;
+            const target = this.move(x, y, (button & 32) !== 0);
             if (button === 64 || button === 65) {
                 for (let item = target; item; item = this.targets.get(item.region.target ?? 0)) {
                     if (item.handlers.onWheel) { item.handlers.onWheel(button === 64 ? -1 : 1); break; }
@@ -91,8 +101,8 @@ export class Mouse {
             if (button !== 0) continue;
             const press = match[4] === "M";
             const previous = this.pressed;
-            this.pressed = press && target ? { id: target.id, start: now } : undefined;
-            if (!target) continue;
+            this.pressed = press && target && !target.handlers.disabled ? { id: target.id, start: now } : undefined;
+            if (!target || target.handlers.disabled) continue;
             const { handlers } = target;
             const event = coordinates(target, x, y);
             if (press) {
