@@ -1,3 +1,4 @@
+/** @jsxImportSource clemtui */
 import { Button, read } from "./controls";
 import { CreateSignal, SetSignal } from "./signal";
 import type { Children, OnDispose, SizeProps } from "./jsx-runtime";

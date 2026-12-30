@@ -1,3 +1,4 @@
+/** @jsxImportSource clemtui */
 import { CreateSignal, isSignal, SetSignal, unwrap, type WritableSignal } from "./signal";
 import type { Children, JSX, SizeProps } from "./jsx-runtime";
 import type { KeyEvent, Navigation } from "./keyboard";

@@ -1,12 +1,36 @@
 {
   "name": "clemtui",
-  "module": "index.ts",
+  "version": "0.1.0",
+  "description": "Build interactive terminal apps with Bun, TypeScript, JSX and signals.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ClemCa/ClemTUI.git"
+  },
+  "homepage": "https://github.com/ClemCa/ClemTUI#readme",
+  "keywords": ["bun", "tui", "terminal", "jsx", "typescript", "signals"],
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "type": "module",
+  "module": "./index.ts",
+  "types": "./index.ts",
   "exports": {
     ".": "./index.ts",
     "./jsx-runtime": "./jsx-runtime.ts",
     "./jsx-dev-runtime": "./jsx-dev-runtime.ts"
   },
-  "type": "module",
+  "files": [
+    "*.ts",
+    "*.tsx",
+    "!*.test.*",
+    "!tui.types.ts",
+    "!bounce.tsx",
+    "!framerate.tsx",
+    "!gallery.tsx",
+    "!media.tsx",
+    "!sample.tsx"
+  ],
   "scripts": {
     "sample": "bun run sample.tsx",
     "gallery": "bun run gallery.tsx",
@@ -16,9 +40,7 @@
     "typecheck": "bun check"
   },
   "devDependencies": {
-    "@types/bun": "latest"
-  },
-  "peerDependencies": {
+    "@types/bun": "^1.5.0",
     "typescript": "^7"
   },
   "dependencies": {

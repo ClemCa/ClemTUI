@@ -1,3 +1,4 @@
+/** @jsxImportSource clemtui */
 import { List, NavigationMenu, option, type ChoiceProps, type Option } from "./choices";
 import { read, createControl, type ControlProps } from "./controls";
 import { Dialog } from "./feedback";

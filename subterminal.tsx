@@ -1,3 +1,4 @@
+/** @jsxImportSource clemtui */
 import { read, type ControlProps } from "./controls";
 import type { OnDispose, SizeProps } from "./jsx-runtime";
 import { CreateSignal } from "./signal";

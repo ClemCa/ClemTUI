@@ -1,3 +1,4 @@
+/** @jsxImportSource clemtui */
 import { activate, read, createControl, bindValue, type ControlProps } from "./controls";
 import { CreateSignal } from "./signal";
 import type { Children } from "./jsx-runtime";
