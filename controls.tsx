@@ -1,5 +1,5 @@
 import { CreateSignal, isSignal, SetSignal, unwrap, type WritableSignal } from "./signal";
-import type { Children, JSX } from "./jsx-runtime";
+import type { Children, JSX, SizeProps } from "./jsx-runtime";
 import type { KeyEvent, Navigation } from "./keyboard";
 import type { ClickEvent } from "./mouse";
 
@@ -169,39 +169,46 @@ export function Accordion(initial: AccordionProps) {
     };
 }
 
-export type ScrollBoxProps = ControlProps & {
-    height: number; width?: number; children?: Children;
+export type ScrollBoxProps = ControlProps & SizeProps & {
+    children?: Children;
     offset?: number; defaultOffset?: number; onScroll?: (offset: number) => void;
 };
 
-/** Scroll distances and the viewport height are measured in terminal rows. */
+/** A fixed height counts content rows. Percentages and expansion size the whole pane. */
 export function ScrollBox(initial: ScrollBoxProps) {
     const bind = createControl();
-    const content = CreateSignal(0);
+    const content = CreateSignal(0), limit = CreateSignal(0);
     const local = CreateSignal(read(initial.defaultOffset) ?? 0);
     return (props: ScrollBoxProps) => {
         const { value: requested, change } = bindValue(local, props.offset, props.onScroll);
-        const height = Math.max(1, Math.floor(props.height));
-        const limit = Math.max(0, content.value - height);
-        const offset = Math.min(limit, Math.max(0, Math.floor(requested)));
-        const scroll = (n: number) => change(Math.max(0, Math.min(limit, n)));
+        const { width, flexWidth, height, flexHeight, expand } = props;
+        const horizontal = flexWidth === undefined ? { width } : { flexWidth };
+        const vertical = height === undefined ? { flexHeight } : { height: Math.max(0, Math.floor(height)) + 1 };
+        const sizeWidth = width !== undefined || flexWidth !== undefined || read(expand?.width);
+        const sizeHeight = height !== undefined || flexHeight !== undefined || read(expand?.height);
+        const page = content.value - limit.value;
+        const offset = Math.min(limit.value, Math.max(0, Math.floor(requested)));
+        const scroll = (n: number) => change(Math.max(0, Math.min(limit.value, n)));
         const control = bind(props, ({ key }) => {
             if (key === "Home") scroll(0);
-            else if (key === "End") scroll(limit);
+            else if (key === "End") scroll(limit.value);
             else if (key === "ArrowUp" && offset > 0) scroll(offset - 1);
-            else if (key === "ArrowDown" && offset < limit) scroll(offset + 1);
-            else if (key === "PageUp") scroll(offset - height);
-            else if (key === "PageDown") scroll(offset + height);
+            else if (key === "ArrowDown" && offset < limit.value) scroll(offset + 1);
+            else if (key === "PageUp") scroll(offset - page);
+            else if (key === "PageDown") scroll(offset + page);
             else return false;
             return true;
         });
-        return <vertical>
-            <clickable {...control.handlers} width={props.width} height={height} scrollY={offset}
-                onScrollLimit={(_, rows) => { content.value = rows; }}
+        return <vertical {...horizontal} {...vertical} expand={expand}>
+            <clickable {...control.handlers} height={sizeHeight ? 0 : undefined}
+                expand={{ width: sizeWidth, height: sizeHeight }} scrollY={offset}
+                onScrollLimit={(max, rows) => { content.value = rows; limit.value = max; }}
                 onWheel={control.disabled ? undefined : delta => scroll(offset + delta * 3)}>
                 <vertical>{props.children}</vertical>
             </clickable>
-            <text color={control.color}>{control.mark}{offset ? "↑" : "─"} {content.value ? offset + 1 : 0}–{Math.min(content.value, offset + height)} / {content} {offset < limit ? "↓" : "─"}</text>
+            <vertical height={1}>
+                <text color={control.color}>{control.mark}{offset ? "↑" : "─"} {content.value ? offset + 1 : 0}–{offset + page} / {content} {offset < limit.value ? "↓" : "─"}</text>
+            </vertical>
         </vertical>;
     };
 }

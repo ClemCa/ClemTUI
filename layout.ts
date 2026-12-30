@@ -1,4 +1,4 @@
-import { ElementType, type JSX, type Padding, type TextStyle } from "./jsx-runtime";
+import { ElementType, type JSX, type Padding, type SizeProps, type TextStyle } from "./jsx-runtime";
 import { LayoutText } from "./text-layout";
 import type { Command } from "./drawer";
 import type { Target } from "./mouse";
@@ -11,6 +11,9 @@ export type Region = Readonly<{
     z: number;
     originX?: number;
     originY?: number;
+    /** The unclipped allocation, used for alignment and percentages before painting. */
+    fullWidth?: number;
+    fullHeight?: number;
     target?: number;
 }>;
 
@@ -19,8 +22,36 @@ export type LayoutElement = {
     [K in Kind]: { type: K; props: K extends ElementType.Text ? TextStyle & { children: string } : JSX.Node<K>["props"] }
 }[Kind];
 type Size = { width: number; height: number };
-type Measurement = Size & { lines?: readonly string[] };
+type Axis = keyof Size;
+type Slot = { axis: Axis; cells: number; hug: boolean };
+type Probe = Axis | "both";
+type Dimensions = Pick<SizeProps, keyof SizeProps>;
+type Measurement = Size & { lines?: readonly string[]; along?: number };
 type Scene = { commands: Command[]; targets: Map<number, Target> };
+
+function sameSize(a: Dimensions, b: Dimensions) {
+    return a.width === b.width && a.height === b.height &&
+        a.flexWidth === b.flexWidth && a.flexHeight === b.flexHeight &&
+        a.expand?.width === b.expand?.width && a.expand?.height === b.expand?.height;
+}
+
+function probing(axis: Axis, intrinsic?: Probe) {
+    return intrinsic === axis || intrinsic === "both";
+}
+
+function base(props: Dimensions, axis: Axis, available: number, intrinsic?: Probe) {
+    const fixed = props[axis];
+    if (fixed !== undefined) return Number.isFinite(fixed) ? Math.max(0, Math.floor(fixed)) : 0;
+    const percent = axis === "width" ? props.flexWidth : props.flexHeight;
+    if (percent === undefined || probing(axis, intrinsic)) return;
+    return Number.isFinite(percent) ? Math.floor(available * Math.min(100, Math.max(0, percent)) / 100) : 0;
+}
+
+function extent(props: Dimensions, axis: Axis, available: number, slot?: Slot, intrinsic?: Probe) {
+    if (slot?.axis === axis) return slot.cells;
+    const size = base(props, axis, available, intrinsic);
+    return !probing(axis, intrinsic) && props.expand?.[axis] ? Math.max(available, size ?? 0) : size;
+}
 
 function clip(parent: Region, x: number, y: number, width: number, height: number): Region {
     const left = Math.max(parent.x, x), top = Math.max(parent.y, y);
@@ -30,12 +61,15 @@ function clip(parent: Region, x: number, y: number, width: number, height: numbe
         height: Math.max(0, Math.min(parent.y + parent.height, y + height) - top),
         originX: x < left ? x : undefined,
         originY: y < top ? y : undefined,
+        fullWidth: width,
+        fullHeight: height,
     };
 }
 
 function equalRegion(a: Region | undefined, b: Region) {
     return a === b || (a && a.x === b.x && a.y === b.y && a.z === b.z &&
         a.width === b.width && a.height === b.height && a.target === b.target &&
+        a.fullWidth === b.fullWidth && a.fullHeight === b.fullHeight &&
         a.originX === b.originX && a.originY === b.originY);
 }
 
@@ -45,12 +79,6 @@ function insets(padding: Padding = 0, border = 0) {
     const left = cells(p.left ?? p.horizontal);
     const top = cells(p.top ?? p.vertical);
     return { left, top, width: left + cells(p.right ?? p.horizontal), height: top + cells(p.bottom ?? p.vertical) };
-}
-
-function inset(region: Region, padding: ReturnType<typeof insets>) {
-    const x = region.originX ?? region.x, y = region.originY ?? region.y;
-    return clip(region, x + padding.left, y + padding.top,
-        region.x + region.width - x - padding.width, region.y + region.height - y - padding.height);
 }
 
 function samePadding(a?: Padding, b?: Padding) {
@@ -82,7 +110,7 @@ export class LayoutNode {
     private pending?: Set<LayoutNode>;
     private measureDirty = true;
     private placementDirty = true;
-    private constraints?: Size;
+    private constraints?: Size & { slot?: Slot };
     private size: Measurement = { width: 0, height: 0 };
     private allocation?: Region;
     private command?: Command;
@@ -114,12 +142,25 @@ export class LayoutNode {
                 a.underline !== b.underline || a.inverse !== b.inverse) this.invalidate(false);
             return;
         }
+        // Joining or leaving an expansion group can change siblings even when
+        // this node's own measured size happens to be unchanged.
+        if ("expand" in element.props || "expand" in old.props) {
+            const a = (old.props as Dimensions).expand, b = (element.props as Dimensions).expand;
+            if (a?.width !== b?.width || a?.height !== b?.height) this.parent?.invalidate(true);
+        }
         if (element.type === ElementType.Clickable && old.type === ElementType.Clickable &&
-            element.props.width === old.props.width && element.props.height === old.props.height &&
+            sameSize(element.props, old.props) &&
             element.props.scrollY === old.props.scrollY) return;
+        if (element.type === ElementType.Surface && old.type === ElementType.Surface) {
+            const a = old.props, b = element.props;
+            const measure = !sameSize(a, b) || a.measure !== b.measure;
+            if (measure || a.paint !== b.paint || a.pixels !== b.pixels ||
+                a.needsCellSize !== b.needsCellSize || a.onSize !== b.onSize) this.invalidate(measure);
+            return;
+        }
         if (element.type === ElementType.Box && old.type === ElementType.Box) {
             const a = old.props, b = element.props;
-            const measure = a.width !== b.width || a.height !== b.height || !samePadding(a.padding, b.padding);
+            const measure = !sameSize(a, b) || !samePadding(a.padding, b.padding);
             if (measure || a.border?.type !== b.border?.type || a.border?.color !== b.border?.color ||
                 a.background?.color !== b.background?.color) this.invalidate(measure);
             return;
@@ -127,7 +168,7 @@ export class LayoutNode {
         if ((element.type === ElementType.Vertical || element.type === ElementType.Horizontal) &&
             (old.type === ElementType.Vertical || old.type === ElementType.Horizontal)) {
             const a = old.props, b = element.props;
-            const measure = a.gap !== b.gap || !samePadding(a.padding, b.padding);
+            const measure = !sameSize(a, b) || a.gap !== b.gap || !samePadding(a.padding, b.padding);
             if (measure || a.align !== b.align) this.invalidate(measure);
             return;
         }
@@ -160,60 +201,96 @@ export class LayoutNode {
         return this.element;
     }
 
-    private measure(width: number, height: number): Measurement {
+    private measure(width: number, height: number, slot?: Slot, intrinsic?: Probe): Measurement {
+        // Probe a growing child's hug size without replacing its cached layout.
+        // The other axis still expands, since it affects wrapping and aspect ratio.
+        if (intrinsic) return this.compute(width, height, slot, intrinsic);
         if (!this.measureDirty && this.constraints?.width === width &&
+            this.constraints.slot?.axis === slot?.axis && this.constraints.slot?.cells === slot?.cells &&
             (this.element.type === ElementType.Text || this.constraints.height === height)) return this.size;
-        this.constraints = { width, height };
+        this.constraints = { width, height, slot };
         this.measureDirty = false;
         this.placementDirty = true;
+        return this.size = this.compute(width, height, slot);
+    }
+
+    private compute(width: number, height: number, slot?: Slot, intrinsic?: Probe): Measurement {
         const element = this.container();
         switch (element.type) {
             case ElementType.Screen:
             case ElementType.Absolute:
             case ElementType.Fragment:
                 // Overlays measure their children at placement, once the clip is known.
-                return this.size = { width: 0, height: 0 };
+                return { width: 0, height: 0 };
             case ElementType.Text:
-                return this.size = LayoutText(element.props.children, width);
-            case ElementType.Clickable:
-            case ElementType.Box: {
-                const padding = element.type === ElementType.Box ? insets(element.props.padding, 1) : insets();
-                const child = this.children[0];
-                const content = child ? child.measure(
-                    Math.max(0, Math.min(width, element.props.width ?? width) - padding.width),
-                    Math.max(0, Math.min(height, element.props.height ?? height) - padding.height),
-                ) : element.type === ElementType.Clickable ? { width, height } : { width: 0, height: 0 };
-                return this.size = {
-                    width: element.props.width ?? content.width + padding.width,
-                    height: element.props.height ?? content.height + padding.height,
-                };
-            }
-            case ElementType.Vertical:
-            case ElementType.Horizontal: {
-                const vertical = element.type === ElementType.Vertical;
-                const padding = insets(element.props.padding);
-                const w = Math.max(0, width - padding.width), h = Math.max(0, height - padding.height);
-                let count = 0, along = 0, across = 0;
-                for (const child of this.flow()) {
-                    if (child.element.type === ElementType.Absolute) continue;
-                    const size = child.measure(w, h);
-                    if (count++) along += element.props.gap ?? 0;
-                    along += vertical ? size.height : size.width;
-                    across = Math.max(across, vertical ? size.width : size.height);
-                }
-                return this.size = {
-                    width: padding.width + (vertical ? across : along),
-                    height: padding.height + (vertical ? along : across),
-                };
+                return LayoutText(element.props.children, width);
+        }
+        const outerWidth = extent(element.props, "width", width, slot, intrinsic);
+        const outerHeight = extent(element.props, "height", height, slot, intrinsic);
+        if (element.type === ElementType.Surface) {
+            return element.props.measure?.({ width, height }, outerWidth, outerHeight)
+                ?? { width: outerWidth ?? 0, height: outerHeight ?? 0 };
+        }
+        const padding = element.type === ElementType.Clickable ? insets()
+            : insets(element.props.padding, element.type === ElementType.Box ? 1 : 0);
+        // A clipped pane still lays out its contents at its requested size.
+        const w = Math.max(0, (outerWidth ?? width) - padding.width);
+        const h = Math.max(0, (outerHeight ?? height) - padding.height);
+        if (element.type === ElementType.Clickable || element.type === ElementType.Box) {
+            const content = this.children[0]?.measure(w, h, undefined, intrinsic);
+            const emptyTarget = element.type === ElementType.Clickable;
+            return {
+                width: outerWidth ?? (content?.width ?? (emptyTarget && !probing("width", intrinsic) ? w : 0)) + padding.width,
+                height: outerHeight ?? (content?.height ?? (emptyTarget && !probing("height", intrinsic) ? h : 0)) + padding.height,
+            };
+        }
+
+        const vertical = element.type === ElementType.Vertical;
+        const axis = vertical ? "height" : "width", cross = vertical ? "width" : "height";
+        const available = vertical ? h : w;
+        let count = 0, along = 0, across = 0;
+        let growing: { child: LayoutNode; basis: number; hug: boolean }[] | undefined;
+        for (const child of this.flow()) {
+            if (child.element.type === ElementType.Absolute) continue;
+            if (count++) along += element.props.gap ?? 0;
+            const props = child.element.props;
+            if (!probing(axis, intrinsic) && "expand" in props && props.expand?.[axis]) {
+                const requested = base(props, axis, available);
+                const basis = requested ?? child.measure(w, h, undefined, intrinsic ? "both" : axis)[axis];
+                (growing ??= []).push({ child, basis, hug: requested === undefined });
+                along += basis;
+            } else {
+                const size = child.measure(w, h, undefined, intrinsic);
+                along += size[axis];
+                across = Math.max(across, size[cross]);
             }
         }
+        if (growing) {
+            const spare = Math.max(0, available - along);
+            const share = Math.floor(spare / growing.length);
+            let remainder = spare % growing.length;
+            along += spare;
+            for (const { child, basis, hug } of growing) {
+                const cells = basis + share + (remainder-- > 0 ? 1 : 0);
+                const size = child.measure(w, h, { axis, cells, hug }, intrinsic);
+                across = Math.max(across, size[cross]);
+            }
+        }
+        return {
+            width: outerWidth ?? padding.width + (vertical ? across : along),
+            height: outerHeight ?? padding.height + (vertical ? along : across),
+            along,
+        };
     }
 
     /** Recheck a dirty branch bottom-up and stop size propagation as soon as possible. */
-    private remeasure(): boolean {
+    private remeasure(inHugSlot = false): boolean {
         if (this.pending) {
+            // Inside a growing hug child, a fixed final allocation can mask a
+            // change to the natural size used to share space among siblings.
+            const checkBasis = inHugSlot || !!this.constraints?.slot?.hug;
             for (const child of this.pending) {
-                if (!child.remeasure()) continue;
+                if (!child.remeasure(checkBasis)) continue;
                 const element = this.element;
                 if (element.type === ElementType.Screen) {
                     if (element.props.align) this.placementDirty = true;
@@ -230,21 +307,24 @@ export class LayoutNode {
             return true;
         }
         if (!this.measureDirty || !this.constraints) return false;
+        // A stack must redistribute space using the new basis, even if the
+        // child's final allocation will still be the same.
+        if (this.constraints.slot) return true;
         const previous = this.size;
         this.measure(this.constraints.width, this.constraints.height);
-        return previous.width !== this.size.width || previous.height !== this.size.height;
+        return inHugSlot || previous.width !== this.size.width || previous.height !== this.size.height;
     }
 
     private overlay(region: Region, align?: JSX.IntrinsicElements["screen"]["align"]) {
+        const width = region.fullWidth ?? region.width, height = region.fullHeight ?? region.height;
         for (const child of this.children) {
-            const size = child.measure(region.width + region.x - (region.originX ?? region.x),
-                region.height + region.y - (region.originY ?? region.y));
+            const size = child.measure(width, height);
             const type = child.element.type;
             if (!align || type === ElementType.Absolute || type === ElementType.Fragment || type === ElementType.Screen) {
                 child.place(region);
             } else {
-                const x = region.x + offset(region.width - size.width, align.horizontal);
-                const y = region.y + offset(region.height - size.height, align.vertical);
+                const x = (region.originX ?? region.x) + offset(width - size.width, align.horizontal);
+                const y = (region.originY ?? region.y) + offset(height - size.height, align.vertical);
                 child.place(clip(region, x, y, size.width, size.height));
             }
         }
@@ -271,10 +351,13 @@ export class LayoutNode {
             case ElementType.Screen:
                 return this.overlay({ ...region, z: element.props.z ?? region.z }, element.props.align);
             case ElementType.Absolute: {
-                const { x = 0, y = 0, width, height } = element.props;
+                const { x = 0, y = 0, expand } = element.props;
+                const w = region.fullWidth ?? region.width, h = region.fullHeight ?? region.height;
+                const width = base(element.props, "width", w) ?? w - x;
+                const height = base(element.props, "height", h) ?? h - y;
                 return this.overlay(clip(region, left + x, top + y,
-                    width ?? region.x + region.width - left - x,
-                    height ?? region.y + region.height - top - y));
+                    expand?.width ? Math.max(width, w - x) : width,
+                    expand?.height ? Math.max(height, h - y) : height));
             }
             case ElementType.Clickable: {
                 const bounds = clip(region, left, top, this.size.width, this.size.height);
@@ -283,18 +366,24 @@ export class LayoutNode {
                 const scroll = element.props.scrollY;
                 const limit = Math.max(0, (child?.size.height ?? 0) - bounds.height);
                 const shift = Math.min(limit, Math.max(0, Math.floor(scroll ?? 0)));
-                child?.place({ ...bounds, target: this.id, originY: shift ? top - shift : bounds.originY });
+                child?.place({ ...bounds, target: this.id, originY: shift ? top - shift : bounds.originY,
+                    fullHeight: scroll === undefined ? this.size.height : Math.max(child.size.height, this.size.height) });
                 return;
             }
             case ElementType.Vertical:
             case ElementType.Horizontal: {
                 const vertical = element.type === ElementType.Vertical;
                 const padding = insets(element.props.padding);
-                const inner = inset(region, padding);
+                const { width, height, flexWidth, flexHeight, expand } = element.props;
+                const w = (width !== undefined || flexWidth !== undefined || expand?.width
+                    ? this.size.width : region.fullWidth ?? region.width) - padding.width;
+                const h = (height !== undefined || flexHeight !== undefined || expand?.height
+                    ? this.size.height : region.fullHeight ?? region.height) - padding.height;
                 const gap = element.props.gap ?? 0;
                 let x = left + padding.left, y = top + padding.top;
-                if (vertical) y += offset(region.height - this.size.height, element.props.align);
-                else x += offset(region.width - this.size.width, element.props.align);
+                const inner = clip(region, x, y, w, h);
+                if (vertical) y += offset(h - this.size.along!, element.props.align);
+                else x += offset(w - this.size.along!, element.props.align);
                 for (const child of this.flow()) {
                     if (child.element.type === ElementType.Absolute) {
                         child.place(inner);
@@ -311,7 +400,7 @@ export class LayoutNode {
                 const box = clip(region, left, top, this.size.width, this.size.height);
                 const { border, background, padding } = element.props;
                 this.command = { kind: "box", region: box, border: border?.type ?? "line",
-                    foreground: border?.color, background: background?.color, height: this.size.height };
+                    foreground: border?.color, background: background?.color };
                 const p = insets(padding, 1);
                 this.children[0]?.place(clip(box, left + p.left, top + p.top,
                     this.size.width - p.width, this.size.height - p.height));
@@ -321,6 +410,11 @@ export class LayoutNode {
                 const { children, ...style } = element.props;
                 this.command = { kind: "text", region: clip(region, left, top, this.size.width, this.size.height),
                     lines: this.size.lines!, ...style };
+                return;
+            case ElementType.Surface:
+                element.props.onSize?.(this.size.width, this.size.height);
+                this.command = { kind: "surface", region: clip(region, left, top, this.size.width, this.size.height),
+                    paint: element.props.paint, pixels: element.props.pixels, needsCellSize: element.props.needsCellSize };
         }
     }
 

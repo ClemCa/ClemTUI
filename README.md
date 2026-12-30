@@ -1,5 +1,8 @@
 # clemtui
 
+ClemTUI builds terminal interfaces with TypeScript, JSX and signals. Use Bun
+1.5 or later for the image decoder and embedded pseudoterminals.
+
 To install dependencies:
 
 ```bash
@@ -10,6 +13,12 @@ Explore the built-in controls with `bun run gallery`. Use Tab and Shift+Tab
 to move focus, Left/Right to change tabs, Up/Down to move between rows, and Enter or Space
 to activate an item. Try filtering **Tasks**, expanding **Form → Advanced**,
 or opening **Menu → Commands**. Ctrl+C exits.
+
+Run `bun run media` to compare a color image with its ASCII rendering. Try
+`bun run media --high-res` for [native pixels](#high-resolution-images), or
+`bun run media --high-res ./photo.jpg` for a local file. Press `h` to toggle
+high resolution, Left/Right to try the three fits, Tab to enter the embedded
+gallery, and Shift+Tab to return.
 
 Run **Night Market**, an in-memory event planner (Ctrl+C to exit):
 
@@ -131,6 +140,8 @@ signal as a controlled value keeps ownership of writes with the caller.
 | `Accordion` | A `title` toggles its children. `defaultOpen` starts expanded. |
 | `ScrollBox` | `height` rows of content plus a range indicator. Wheel, arrows, Page Up/Down, Home and End scroll. Use `offset` and `onScroll` for controlled scrolling. |
 | `Panel`, `Divider`, `StatusBar` | Bordered group with optional `title`, horizontal rule, and highlighted status text. |
+| `Image`, `ASCII` | [Render an image](#images) with half blocks, native pixels (`Image highRes`) or a character ramp. Both accept `src`, `fit`, `alt` and `onError`. |
+| `Terminal` | [Run a program in a pane](#embedded-terminals) with its own screen, cursor, scrollback and input. |
 | `Badge`, `Alert` | Short labels and messages. `tone` is `info`, `success`, `warning` or `error`. |
 | `ProgressBar`, `Spinner` | Numeric `value` out of `max` (default 100), or an animated `label` with an `interval` in milliseconds. |
 | `Dialog`, `CommandPalette` | Mount beside the main screen. Both contain focus and call `onClose` on Escape. Dialogs accept `onConfirm`; the palette filters `options` and calls `onSelect`. |
@@ -164,9 +175,155 @@ Interactive controls accept `disabled`, `autoFocus`, `color`, `onFocus`,
 `onBlur` and `onKey`. Disabled buttons show `×`, skip keyboard focus and
 block clicks, including on nested content. Return `true` from `onKey` to consume the event.
 Custom controls can use `<clickable focusable onKey={...}>`; unhandled keys
-bubble to enclosing clickable regions. `onWheel` receives −1 or +1. Text
-inputs support Home, End, Backspace, Delete, Ctrl+A/E, Ctrl+U/K and bracketed
+bubble to enclosing clickable regions. `onWheel` receives −1 or +1 and
+the pointer coordinates. Text inputs support Home, End, Backspace, Delete,
+Ctrl+A/E, Ctrl+U/K and bracketed
 paste. Masking only changes what appears on screen.
+
+## Sizing
+
+`<horizontal>`, `<vertical>`, `<box>`, `<clickable>`, `<absolute>`, `Panel`,
+`Dialog`, `ScrollBox`, `Image`, `ASCII` and `Terminal` accept `SizeProps`.
+Choose independently for each axis:
+
+- **Hug:** omit the size to measure the content.
+- **Cells:** `width={24}` or `height={6}` includes the element's own border and padding.
+- **Percent:** `flexWidth={25}` or `flexHeight={50}` uses the space offered
+  by the parent, inside its border and padding. Percentages are clamped to
+  0–100 and rounded down to whole cells. TypeScript rejects `width` with
+  `flexWidth` and `height` with `flexHeight`.
+
+Add `expand={{ width: true, height: true }}` on either or both axes with
+any of those bases. A row shares leftover width, and a column shares
+leftover height. The stack first measures all bases and gaps, then divides
+positive space equally among expanding children, giving any extra cells to
+earlier ones. The other axis can expand to the full available size. Overflow
+is clipped. Use a zero base for an equal split regardless of content.
+
+```tsx
+<horizontal gap={1} height={8}>
+    <box flexWidth={25} flexHeight={100}><text>Files</text></box>
+    <box width={0} expand={{ width: true, height: true }}><text>Preview</text></box>
+</horizontal>
+```
+
+In an 80-column parent this gives 20 columns to Files, one to the gap and
+59 to Preview. Percentages use the available size before gaps. A hugging
+parent offers its own available space before measuring its children.
+
+Some containers have their own defaults:
+
+- Absolute children take no space in a stack. Omitted or expanded dimensions
+  reach the parent's edge from `x`, `y`.
+- Empty clickables and terminals fill the available space on unspecified axes.
+- `Dialog` defaults to 42 columns, capped at the terminal width.
+- `ScrollBox height={5}` shows five content rows plus one indicator row.
+  `flexHeight` and expansion size the entire pane, including the indicator.
+  Page Up/Down use the visible content height.
+
+## Images
+
+Use `<image>` and `<ascii>` directly or import `Image` and `ASCII`. Both
+accept a local path, encoded `Uint8Array`, `ArrayBuffer` or `Blob`, or
+`{ width, height, data }` with four bytes per pixel in RGBA order.
+
+```tsx
+<horizontal height={10}>
+    <image src="photo.jpg" flexWidth={50} flexHeight={100} fit="cover" />
+    <ascii src="photo.jpg" flexWidth={50} flexHeight={100} fit="cover"
+        ramp=" .:-=+*#%@" color="cyan" />
+</horizontal>
+```
+
+| `fit` | Result |
+| --- | --- |
+| `fill` (default) | Center the entire image, preserving proportions and leaving any unused space transparent. |
+| `cover` | Preserve proportions and crop the center to fill the rectangle. |
+| `stretch` | Scale each axis independently to fill the rectangle. |
+
+With one dimension set, the other follows the image proportions. With
+neither set, images fit within the available space up to their natural
+size. Layout treats a cell as twice as tall as it is wide. By default,
+`Image` draws two color samples per cell with `▀` and `▄`. With `fill`,
+it uses fractional blocks along the edges to approximate the margins in
+eighths of a column or row. Each partial cell uses one averaged image
+color and lets the surrounding background show through. If the image
+is half a cell thick or less and both edges fall in the same cell,
+`Image` uses a centered line.
+
+`Image` falls back to ASCII on plain output and with `NO_COLOR`. `ASCII`
+maps brightness to a printable ASCII `ramp` ordered from dark to light.
+
+Encoded images load asynchronously via `Bun.Image` (including PNG, JPEG
+and WebP). Strings are file paths; pass bytes for data you fetched yourself.
+Changing `src` discards stale results. A failed load shows `alt` and calls
+`onError(error)` once. Encoded inputs are limited to 64 million pixels and
+downsampled to at most 2048 pixels per side before rendering.
+
+### High-resolution images
+
+Set `highRes` on `<image>` or `<Image>` to draw actual pixels. Width and
+height still count terminal cells. All three `fit` modes work with clipping,
+scrolling and overlays.
+
+```tsx
+<image src="photo.jpg" highRes width={48} height={14} fit="cover" />
+```
+
+| Terminal | Output |
+| --- | --- |
+| Kitty, Ghostty | Kitty graphics protocol (RGBA) |
+| iTerm2, WezTerm | Inline PNG (OSC 1337) |
+| Terminals reporting SIXEL support and cell pixel dimensions, including recent Windows Terminal | SIXEL with a 256-color palette. The bottom screen row uses half blocks to prevent scrolling. |
+
+Block rendering and native pixels use the same image center and the terminal's
+reported cell size when available. The exact edges of block glyphs depend on
+the terminal and font.
+
+The default renderer handles images while waiting for SIXEL support, on
+unsupported terminals, in tmux, GNU Screen and embedded `<terminal>` panes.
+Plain output and `NO_COLOR` always use ASCII. Native output can send much
+more data; visible image areas over 4,194,304 pixels also use the default
+renderer.
+
+## Embedded terminals
+
+`<terminal>` and the `Terminal` export start a program in a real Bun
+pseudoterminal. Give `command` an executable name or an array of arguments.
+For example, this opens a shell appropriate to the host:
+
+```tsx
+import { CreateSignal, CreateTUI } from "clemtui";
+
+function Shell() {
+    const status = CreateSignal("Ctrl+C: quit");
+    const command = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+    return () => <vertical>
+        <box flexWidth={100} height={0} expand={{ height: true }}>
+            <terminal command={command} autoFocus
+                onExit={code => { status.value = `Exited: ${code}`; }} />
+        </box>
+        <text>{status}</text>
+    </vertical>;
+}
+
+CreateTUI(Shell, {}).run();
+```
+
+Commands run with the app's permissions. Use trusted executables; a string
+is a single executable path. `cwd` and `env` override the working directory
+and inherited environment. The child starts once it has space, resizes in
+place, and restarts if `command`, `cwd`, `env` or its component key changes.
+Unmounting the pane or stopping the app closes the PTY and stops the child.
+The last screen stays visible after `onExit(code)`. Startup errors appear in
+the pane and are reported to `onError(error)`.
+
+Click or Tab into the pane. Typing, arrows, Tab, function keys and paste
+go to the child. Shift+Tab moves focus back into the parent UI. Ctrl+C
+stops the app by default; `captureCtrlC` sends it to the focused child.
+Use `onKey` or `navigation` to intercept keys. The wheel scrolls history
+unless the child requests mouse events. Child escape sequences are handled
+by a local terminal emulator; only the resulting cells are drawn.
 
 ## Keyboard navigation
 

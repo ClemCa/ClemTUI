@@ -49,7 +49,8 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                 catch (cause) { fail(cause); }
             }
             const input = new TerminalInput(event => dispatch(() => mouse.focus.key(event)),
-                report => dispatch(() => mouse.feed(report)), session.stop);
+                report => dispatch(() => mouse.feed(report)), session.stop, () => mouse.focus.capturesCtrlC,
+                report => { if (terminal.graphics.report(report)) invalidate(); });
             active = session;
 
             function fail(cause: unknown) {
@@ -80,7 +81,7 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                     const root = tree.refresh(force);
                     if (active !== session) return;
                     const { commands, targets } = root.layout(width, height);
-                    const frame = drawer.compose(commands, width, height, terminal.depth);
+                    const frame = drawer.compose(commands, width, height, terminal.depth, terminal.graphics.grid);
                     terminal.enableMouse(drawer.hits.size > 0);
                     mouse.present(drawer.hits, width, targets);
                     if (active !== session) return;

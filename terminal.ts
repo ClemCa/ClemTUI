@@ -1,5 +1,6 @@
 import type { Frame, Row } from "./drawer";
 import { StringDecoder } from "node:string_decoder";
+import { Graphics } from "./graphics";
 
 const enter = "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[0m";
 const leave = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
@@ -37,13 +38,15 @@ function bridge(row: Row, y: number, cursor: number, x: number, from: string, to
     const first = cursor < 0;
     const start = first ? 0 : cursor;
     const gap = x - start;
-    if (!first && gap === 1 && row[start]!.style === from && row[start]!.glyph.length === 1) {
+    if (!first && gap === 1 && !row[start]!.graphic && row[start]!.style === from && row[start]!.glyph.length === 1) {
         // A single BMP character costs at most the three bytes of CSI C.
         return row[start]!.glyph + style(from, to);
     }
     const jump = first ? move(y, x) : gap ? `\x1b[${gap === 1 ? "" : gap}C` : "";
     const skip = jump + style(from, to);
     if (!gap || gap >= skip.length) return skip;
+    // Rewriting even a single blank over an inline image erases its pixels.
+    for (let i = start; i < x; i++) if (row[i]!.graphic) return skip;
     // Including the prefix here also considers a full row rewrite.
     const join = (first ? move(y, 0) : "") + write(row, start, x, from) + style(row[x - 1]!.style, to);
     return shorter(skip, join);
@@ -71,7 +74,7 @@ export function frameDiff(frame: Frame): string {
         const last = runs[runs.length - 1]!;
         if (row[last - 1]!.glyph === " " && !row[last - 1]!.style) {
             let tail = row.length;
-            while (tail && row[tail - 1]!.glyph === " " && !row[tail - 1]!.style) tail--;
+            while (tail && !row[tail - 1]!.graphic && row[tail - 1]!.glyph === " " && !row[tail - 1]!.style) tail--;
             output += tail < last ? shorter(normal, encode(row, y, runs, tail)) : normal;
         } else output += normal;
     }
@@ -85,6 +88,7 @@ export class Terminal {
     private stop?: () => void;
     readonly depth = !this.interactive || process.env.NO_COLOR ? 1
         : process.stdout.getColorDepth?.() ?? 4;
+    readonly graphics = new Graphics(process.env, this.depth >= 4);
 
     size() {
         return { width: process.stdout.columns || 80, height: process.stdout.rows || 24 };
@@ -119,13 +123,15 @@ export class Terminal {
             input.on("data", onData);
             input.resume();
         }
-        // Request repeat/release reports on terminals supporting the Kitty keyboard protocol.
-        process.stdout.write(enter + (this.restoreInput ? "\x1b[>2u\x1b[?u" : ""));
+        // Kitty before 0.33 sends a second literal Tab/Enter/Backspace on
+        // release with flag 2 alone. Ask for explicit keys (8) and text (16).
+        const flags = process.env.TERM === "xterm-kitty" ? 2 | 8 | 16 : 2;
+        process.stdout.write(enter + (this.restoreInput ? `\x1b[>${flags}u\x1b[?u` : ""));
     }
 
     present(frame: Frame) {
         if (this.interactive) {
-            const output = frameDiff(frame);
+            const output = this.graphics.present(frame, frameDiff(frame), !!this.restoreInput);
             if (output) process.stdout.write(output);
         } else if (frame.reset || frame.changes.length) {
             const rows = frame.rows.map(row => row.map(cell => cell.glyph).join("").trimEnd());
@@ -141,6 +147,6 @@ export class Terminal {
         process.off("SIGTERM", this.stop);
         this.enableMouse(false);
         try { this.restoreInput?.(); }
-        finally { process.stdout.write((this.restoreInput ? "\x1b[<u" : "") + leave); }
+        finally { process.stdout.write(this.graphics.clear() + (this.restoreInput ? "\x1b[<u" : "") + leave); }
     }
 }

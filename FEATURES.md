@@ -34,8 +34,9 @@ Later milestones cover richer applications and optional terminal capabilities.
 
 ### Layout and styling
 
-- [ ] Arrange children in rows and columns with gaps, padding, borders, and alignment.
-- [ ] Support fixed sizes, content sizing, flexible space, and minimum and maximum dimensions.
+- [x] Arrange children in rows and columns with gaps, padding, borders, and alignment.
+- [x] Support fixed sizes, content sizing, percentages of the parent, and expansion into remaining space.
+- [ ] Support minimum and maximum dimensions.
 - [ ] Define how overflow is clipped or scrolled when the terminal gets too small.
 - [x] Support foreground and background colors, bold, underline, and inverse text.
 - [ ] Adapt colors to terminal capabilities and respect `NO_COLOR`.
@@ -114,6 +115,8 @@ Use this example as the acceptance test for the first release:
 - [ ] **Inline mode:** render prompts and live progress within normal shell scrollback.
 - [ ] **Shell integration:** suspend and resume the UI around an external editor or subprocess.
 - [ ] **Enhanced input:** negotiate extended keyboard protocols and terminal focus events.
-- [ ] **Rich output:** support hyperlinks and inline images with plain text fallbacks.
+- [x] **Images:** render as colored blocks, ASCII or high-resolution pixels (Kitty, inline PNG and SIXEL). Support fill, cover and stretch, with fractional blocks on all four `fill` edges.
+- [x] **Embedded terminals:** run interactive programs in resizable panes with their own terminal state.
+- [ ] **Rich output:** support hyperlinks with plain text fallbacks.
 - [ ] **Clipboard:** allow explicit copy actions with user-controlled terminal integration.
 - [ ] **Additional runtimes:** verify Bun and Deno compatibility with the same example and tests.

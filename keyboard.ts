@@ -30,7 +30,10 @@ function navigationKey(event: Omit<KeyEvent, "held">): NavigationKey | undefined
 const names: Record<string, string> = {
     A: "ArrowUp", B: "ArrowDown", C: "ArrowRight", D: "ArrowLeft", H: "Home", F: "End",
     "1~": "Home", "7~": "Home", "3~": "Delete", "4~": "End", "8~": "End",
-    "5~": "PageUp", "6~": "PageDown", Z: "Tab",
+    "2~": "Insert", "5~": "PageUp", "6~": "PageDown", Z: "Tab",
+    P: "F1", Q: "F2", R: "F3", S: "F4",
+    "11~": "F1", "12~": "F2", "13~": "F3", "14~": "F4", "15~": "F5", "17~": "F6",
+    "18~": "F7", "19~": "F8", "20~": "F9", "21~": "F10", "23~": "F11", "24~": "F12",
 };
 const controls: Record<string, string> = {
     "\r": "Enter", "\n": "Enter", "\t": "Tab", "\x7f": "Backspace", "\b": "Backspace",
@@ -45,7 +48,7 @@ export class Input {
     private reportsRepeats = false;
 
     constructor(private key: (event: KeyEvent) => void, private mouse: (report: string) => void,
-        private stop: () => void) {}
+        private stop: () => void, private captureCtrlC = () => false, private report?: (sequence: string) => void) {}
 
     dispose() { clearTimeout(this.escape); }
 
@@ -90,6 +93,7 @@ export class Input {
                 const [report, args, , final] = sequence;
                 this.pending = this.pending.slice(report.length);
                 if (report === "\x1b[200~") this.pasting = true;
+                else if (final === "c" || final === "t") this.report?.(report);
                 else if (args!.startsWith("<")) {
                     if (!(Number(args!.slice(1).split(";")[0]) & 32)) this.previous = undefined;
                     this.mouse(report);
@@ -98,7 +102,7 @@ export class Input {
                     this.reportsRepeats = !!(Number(args!.slice(1)) & 2);
                 }
                 else {
-                    const [code, modifiers] = args!.split(";");
+                    const [code, modifiers, associated] = args!.split(";");
                     const [modifier, type] = (modifiers ?? "").split(":");
                     if (type) this.reportsRepeats = true;
                     if (type === "3") continue; // release
@@ -106,10 +110,20 @@ export class Input {
                     const bits = Number(modifier || 1) - 1;
                     const flags = { shift: final === "Z" || !!(bits & 1), alt: !!(bits & 2), ctrl: !!(bits & 4) };
                     if (final === "u") {
+                        // The key code is unshifted. Kitty's associated text
+                        // includes the actual punctuation, case or composed text.
+                        if (associated && !flags.ctrl && !flags.alt) {
+                            const points = associated.split(":").map(Number);
+                            if (points.some(n => !Number.isInteger(n) || n < 32 || (n >= 127 && n < 160)
+                                || (n >= 0xd800 && n <= 0xdfff) || n > 0x10ffff)) continue;
+                            const text = points.map(n => String.fromCodePoint(n)).join("");
+                            emit({ key: String.fromCodePoint(points[0]!), ...flags, text }, held);
+                            continue;
+                        }
                         const point = Number(code?.split(":")[0]);
                         if (!Number.isInteger(point) || point < 1 || point > 0x10ffff || (point >= 57344 && point <= 63743)) continue;
                         const char = String.fromCodePoint(point);
-                        if (flags.ctrl && char === "c") { this.stop(); return; }
+                        if (flags.ctrl && char === "c" && !this.captureCtrlC()) { this.stop(); return; }
                         const key = point === 27 ? "Escape" : controls[char] ?? char;
                         emit({ key, ...flags, text: key === char && !flags.ctrl && !flags.alt ? char : undefined }, held);
                     } else {
@@ -123,7 +137,7 @@ export class Input {
             const code = this.pending.codePointAt(alt ? 1 : 0)!;
             const char = String.fromCodePoint(code);
             this.pending = this.pending.slice(char.length + Number(alt));
-            if (code === 3) { this.stop(); return; }
+            if (code === 3 && !this.captureCtrlC()) { this.stop(); return; }
             if (controls[char]) emit({ key: controls[char], alt });
             else if (code < 32) emit({ key: String.fromCharCode(code + 96), ctrl: true, alt });
             else emit({ key: char, text: alt ? undefined : char, alt });
@@ -139,6 +153,8 @@ export class Focus {
     private anchor?: { vertical: boolean; cross: number };
     private modal?: Target;
     private restore?: number;
+
+    get capturesCtrlC() { return !!this.active?.handlers.captureCtrlC; }
 
     present(cells: Map<number, number>, targets: Map<number, Target>) {
         const visible = new Set(cells.values());

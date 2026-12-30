@@ -230,6 +230,19 @@ test("legacy navigation infers rapid repeats until explicit keyboard reports are
     expect(held).toEqual([false, true, false, false, false, false, true]);
 });
 
+test("Kitty explicit keys preserve typed text and Shift+Tab leaves a pane only once", () => {
+    const submitted: string[] = [];
+    using app = mount(() => <vertical>
+        <Button>Before</Button>
+        <TextInput autoFocus onSubmit={s => submitted.push(s)} />
+    </vertical>);
+    app.send("\x1b[?26u\x1b[104;2;72u\x1b[104;1:3u\x1b[49;2;33u\x1b[0;;101:");
+    app.send("769u\x1b[57404;129;53u\x1b[104;;27u\x1b[0;;1114112u\x1b[13u\x1b[13;1:3u");
+    expect(submitted).toEqual(["H!é5"]);
+    expect(app.send("\x1b[57441;2u\x1b[9;2u\x1b[57441;1:3u\x1b[9;1:3u")).toContain("›[ Before ]");
+    expect(app.send("\x1b[9u\x1b[9;1:3u")).toContain("H!é5│");
+});
+
 test("group navigation skips disabled options, keeps the active item visible and commits by value", () => {
     const events: string[] = [];
     const options = ["one", { value: "two", label: "two", disabled: true }, "three", "four"];
@@ -476,6 +489,36 @@ test("scrolled children keep clipped hit regions and wheel events reach their vi
     expect(app.send("\x1b[H")).toContain("1–2 / 5");
     app.click(4, 2);
     expect(clicked).toBe("B");
+});
+
+test("a flexible ScrollBox pages by the actual viewport and reserves a row for its indicator", () => {
+    const percent = CreateSignal(50);
+    using app = mount(() => <vertical>
+        <ScrollBox flexWidth={50} flexHeight={percent}>
+            {Array.from({ length: 10 }, (_, i) => <text key={i}>line {i + 1}</text>)}
+        </ScrollBox>
+        <text>after</text>
+    </vertical>, 42, 10);
+    expect(app.render().split("\n")).toEqual(["line 1", "line 2", "line 3", "line 4", "›─ 1–4 / 10 ↓", "after"]);
+    expect(app.send("\x1b[6~")).toContain("5–8 / 10");
+    percent.value = 80;
+    expect(app.render()).toContain("4–10 / 10");
+    expect(app.send("\x1b[5~")).toContain("1–7 / 10");
+    // Wheel events outside the half-width viewport leave it in place.
+    expect(app.send("\x1b[<65;22;2M")).toContain("1–7 / 10");
+    expect(app.send("\x1b[<65;21;2M")).toContain("4–10 / 10");
+});
+
+test("expanding scroll panes share room with fixed siblings and can return to hugging content", () => {
+    const grow = CreateSignal(true);
+    using app = mount(() => <vertical>
+        <text>header</text>
+        <ScrollBox expand={{ height: grow }}><text>one</text><text>two</text></ScrollBox>
+        <text>footer</text>
+    </vertical>, 24, 8);
+    expect(app.render().split("\n")).toEqual(["header", "one", "two", "", "", "", "›─ 1–2 / 2 ─", "footer"]);
+    grow.value = false;
+    expect(app.render().split("\n")).toEqual(["header", "one", "two", "›─ 1–2 / 2 ─", "footer"]);
 });
 
 test("tree expansion, multi-selection and table sorting retain row identities", () => {

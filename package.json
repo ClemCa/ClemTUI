@@ -10,6 +10,7 @@
   "scripts": {
     "sample": "bun run sample.tsx",
     "gallery": "bun run gallery.tsx",
+    "media": "bun run media.tsx",
     "framerate": "bun run framerate.tsx",
     "bounce": "bun run bounce.tsx",
     "typecheck": "bun check"
@@ -19,5 +20,10 @@
   },
   "peerDependencies": {
     "typescript": "^7"
+  },
+  "dependencies": {
+    "@xterm/addon-unicode-graphemes": "^0.4.0",
+    "@xterm/headless": "^6.0.0",
+    "fast-png": "^8.0.0"
   }
 }

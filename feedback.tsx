@@ -1,6 +1,6 @@
 import { Button, read } from "./controls";
 import { CreateSignal, SetSignal } from "./signal";
-import type { Children, OnDispose } from "./jsx-runtime";
+import type { Children, OnDispose, SizeProps } from "./jsx-runtime";
 import type { Navigation } from "./keyboard";
 
 const tones = {
@@ -24,10 +24,10 @@ export function Divider({ width = 24, color }: { width?: number; color?: string 
     return <text color={color}>{"─".repeat(Math.max(0, Math.floor(width)))}</text>;
 }
 
-export function Panel({ title, children, width, color = "cyan" }: {
-    title?: string; children?: Children; width?: number; color?: string;
+export function Panel({ title, children, color = "cyan", ...size }: SizeProps & {
+    title?: string; children?: Children; color?: string;
 }) {
-    return <box width={width} padding={{ horizontal: 1 }} border={{ type: "round", color }}>
+    return <box {...size} padding={{ horizontal: 1 }} border={{ type: "round", color }}>
         <vertical>
             {!!read(title) && <text color={color} bold>{title}</text>}
             {children}
@@ -123,18 +123,19 @@ export function CreateToasts() {
     return { notify, dismiss, Toasts };
 }
 
-export type DialogProps = {
+export type DialogProps = SizeProps & {
     title: string;
     navigation?: Navigation;
     children?: Children;
-    width?: number;
     onClose: () => void;
     onConfirm?: () => void;
     confirmLabel?: string;
 };
 
 /** Render alongside the app screen. The modal target contains the keyboard focus. */
-export function Dialog({ title, children, width = 42, navigation, onClose, onConfirm, confirmLabel = "Confirm" }: DialogProps) {
+export function Dialog({ title, children, width, flexWidth, navigation, onClose, onConfirm,
+    confirmLabel = "Confirm", ...size }: DialogProps) {
+    const horizontal = flexWidth === undefined ? { width: Math.min(width ?? 42, process.stdout.columns || 80) } : { flexWidth };
     return <screen z={50} align={{ horizontal: "center", vertical: "middle" }}>
         <absolute><clickable onClick={onClose} /></absolute>
         <clickable modal navigation={navigation} onKey={({ key }) => {
@@ -142,7 +143,7 @@ export function Dialog({ title, children, width = 42, navigation, onClose, onCon
             onClose();
             return true;
         }}>
-            <box width={Math.min(width, process.stdout.columns || 80)} padding={{ horizontal: 1 }}
+            <box {...horizontal} {...size} padding={{ horizontal: 1 }}
                 border={{ type: "double", color: "cyan" }} background={{ color: "black" }}>
                 <vertical gap={(process.stdout.rows || 24) < 12 ? 0 : 1}>
                     <text bold color="cyan">{title}</text>

@@ -11,13 +11,14 @@ export type ClickHandlers = {
     focusOnHover?: boolean;
     navigationOrigin?: boolean;
     textInput?: boolean;
+    captureCtrlC?: boolean;
     modal?: boolean;
     autoFocus?: boolean;
     navigation?: Navigation;
     onFocus?: () => void;
     onBlur?: () => void;
     onKey?: (event: KeyEvent) => boolean | void;
-    onWheel?: (delta: number) => void;
+    onWheel?: (delta: number, event: PointerEvent) => void;
     onScrollLimit?: (limit: number, rows: number) => void;
     onHoverEnter?: (event: PointerEvent) => void;
     onHover?: (event: PointerEvent) => void;
@@ -95,7 +96,10 @@ export class Mouse {
             const target = this.move(x, y, (button & 32) !== 0);
             if (button === 64 || button === 65) {
                 for (let item = target; item; item = this.targets.get(item.region.target ?? 0)) {
-                    if (item.handlers.onWheel) { item.handlers.onWheel(button === 64 ? -1 : 1); break; }
+                    if (item.handlers.onWheel) {
+                        item.handlers.onWheel(button === 64 ? -1 : 1, coordinates(item, x, y));
+                        break;
+                    }
                 }
             }
             if (button !== 0) continue;

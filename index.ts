@@ -1,8 +1,10 @@
 export { CreateSignal, DerivedSignal, SetSignal, type Signal, type WritableSignal } from "./signal";
 export { CreateTUI, type TUI } from "./tui";
 export type { ClickEvent, PointerEvent } from "./mouse";
-export type { Component, Children, JSX, TextStyle, OnDispose, Render } from "./jsx-runtime";
+export type { Component, Children, JSX, SizeProps, TextStyle, OnDispose, Render } from "./jsx-runtime";
 export type { KeyEvent, Navigation } from "./keyboard";
+export { Image, ASCII, type ImageProps, type ASCIIProps, type ImageSource, type ImageFit, type RGBAImage } from "./image";
+export { Terminal, type TerminalProps } from "./subterminal";
 export {
     Button, Checkbox, Switch, Slider, Accordion, ScrollBox,
     type ControlProps, type ButtonProps, type CheckboxProps, type SliderProps, type AccordionProps, type ScrollBoxProps,

@@ -1,4 +1,5 @@
 import type { Command } from "./drawer";
+import type { Bitmap, PixelGrid } from "./surface";
 
 const borders = {
     line: "┌┐└┘─│",
@@ -10,34 +11,41 @@ const colors = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "w
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Only known colors or parsed RGB values can reach an escape sequence.
-function color(value: string | undefined, background: boolean, depth: number): string {
+export function color(value: string | undefined, background: boolean, depth: number): string {
     if (!value || depth < 4) return "";
     const index = colors.indexOf(value.toLowerCase());
     if (index >= 0) return String((background ? 40 : 30) + index);
     if (!/^#[a-f0-9]{6}$/i.test(value)) return "";
-    const rgb = [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16));
-    if (depth >= 24) return `${background ? 48 : 38};2;${rgb.join(";")}`;
+    return rgb(parseInt(value.slice(1), 16), background, depth);
+}
+
+export function rgb(value: number, background: boolean, depth: number): string {
+    if (depth < 4) return "";
+    const r = (value >> 16) & 255, g = (value >> 8) & 255, b = value & 255;
+    if (depth >= 24) return `${background ? 48 : 38};2;${r};${g};${b}`;
     if (depth >= 8) {
-        const code = rgb.reduce((n, v) => n * 6 + Math.round(v / 51), 0);
+        const code = Math.round(r / 51) * 36 + Math.round(g / 51) * 6 + Math.round(b / 51);
         return `${background ? 48 : 38};5;${16 + code}`;
     }
-    return String((background ? 40 : 30) + rgb.reduce((n, v, i) => n | (v >= 128 ? 1 << i : 0), 0));
+    return String((background ? 40 : 30) + (r >> 7) + (g >> 7) * 2 + (b >> 7) * 4);
 }
 
 export type Range = { left: number; right: number }; // half-open terminal columns
+export type Graphic = Bitmap & { left: number; top: number };
 export type Span = Range & {
     top: number;
     bottom: number;
     z: number;
     // One entry per cell; "" continues a wide glyph. No glyphs = hit-only.
     glyphs?: string | string[];
+    graphic?: Graphic;
     foreground: string;
     background: string;
     target?: number;
 };
 
 /** Split a clipped command into horizontal contributions, sharing identical rows. */
-export function expand(command: Command, width: number, height: number, depth: number) {
+export function expand(command: Command, width: number, height: number, depth: number, grid?: PixelGrid) {
     const spans: Span[] = [];
     const r = command.region;
     const x0 = Math.trunc(r.originX ?? r.x), y0 = Math.trunc(r.originY ?? r.y);
@@ -48,6 +56,49 @@ export function expand(command: Command, width: number, height: number, depth: n
 
     if (command.kind === "clickable") {
         spans.push({ left, right, top, bottom, z: r.z, target: command.target, foreground: "", background: "" });
+    } else if (command.kind === "surface") {
+        const view = { width: r.fullWidth ?? r.width, height: r.fullHeight ?? r.height, depth,
+            left: left - x0, top: top - y0, right: right - x0, bottom: bottom - y0 };
+        // Some SIXEL terminals scroll the whole screen on entering the last
+        // text row. Use the normal cell painter just for that row.
+        const pixelBottom = grid?.reserveLastRow && bottom === height ? bottom - 1 : bottom;
+        const bitmap = grid && !grid.blocksOnly && pixelBottom > top &&
+            command.pixels?.({ ...view, bottom: pixelBottom - y0 }, grid);
+        if (bitmap) {
+            // Compose the image in the same layers as text. Transparent cells
+            // let lower glyphs and hit targets through; overlays can split it.
+            const graphic = { ...bitmap, left, top };
+            const columns = right - left;
+            for (let y = top; y < pixelBottom; y++) {
+                const row = (y - top) * columns;
+                let x = 0;
+                while (x < columns) {
+                    if (!bitmap.visible[row + x]) { x++; continue; }
+                    const start = x++;
+                    while (x < columns && bitmap.visible[row + x]) x++;
+                    spans.push({ left: left + start, right: left + x, top: y, bottom: y + 1,
+                        z: r.z, target: r.target, glyphs: " ".repeat(x - start), foreground: "", background: "", graphic });
+                }
+            }
+            if (pixelBottom === bottom) return spans;
+            view.top = pixelBottom - y0;
+        }
+        command.paint(view,
+            (x, y, glyph, foreground = "", background = "", wide = false) => {
+                x += x0;
+                y += y0;
+                const end = x + (wide ? 2 : 1);
+                if (x < left || end > right || y < top || y >= bottom) return;
+                const last = spans.at(-1);
+                if (!wide && glyph.length === 1 && last?.right === x && last.top === y &&
+                    last.foreground === foreground && last.background === background && typeof last.glyphs === "string") {
+                    last.glyphs += glyph;
+                    last.right++;
+                } else {
+                    spans.push({ left: x, right: end, top: y, bottom: y + 1, z: r.z, target: r.target,
+                        glyphs: wide ? [glyph, ""] : glyph.length === 1 ? glyph : [glyph], foreground, background });
+                }
+            }, grid);
     } else if (command.kind === "text") {
         let foreground = color(command.color, false, depth);
         const background = color(command.background, true, depth);
@@ -83,25 +134,27 @@ export function expand(command: Command, width: number, height: number, depth: n
         const glyphs = borders[command.border];
         const fg = color(command.foreground, false, depth);
         const bg = color(command.background, true, depth);
+        const lastColumn = x0 + (r.fullWidth ?? r.width) - 1;
         function add(x: number, y: number, end: number, text: string, foreground = fg) {
             if (end > y && text) spans.push({ left: x, right: x + text.length, top: y, bottom: end,
                 z: r.z, target: r.target, glyphs: text, foreground, background: bg });
         }
         function edge(y: number, offset: number) {
             const first = left === x0 ? glyphs[offset]! : "";
-            const count = right - left - first.length;
-            add(left, y, y + 1, first + (count ? glyphs[4]!.repeat(count - 1) + glyphs[offset + 1] : ""));
+            const last = lastColumn === right - 1 && lastColumn !== x0 ? glyphs[offset + 1]! : "";
+            add(left, y, y + 1, first + glyphs[4]!.repeat(right - left - first.length - last.length) + last);
         }
         if (top === y0) edge(top, 0);
-        const last = command.height === undefined ? bottom - 1 : y0 + command.height - 1;
+        const last = y0 + (r.fullHeight ?? r.height) - 1;
         if (last < bottom && last >= top && last !== y0) edge(last, 2);
         const y = Math.max(top, y0 + 1);
         const end = Math.min(last, bottom);
         if (y < end) {
             if (left === x0) add(left, y, end, glyphs[5]!);
             const inner = Math.max(left, x0 + 1);
-            if (command.background && inner < right - 1) add(inner, y, end, " ".repeat(right - 1 - inner), "");
-            if (right - 1 !== x0) add(right - 1, y, end, glyphs[5]!);
+            const stop = Math.min(right, lastColumn);
+            if (command.background && inner < stop) add(inner, y, end, " ".repeat(stop - inner), "");
+            if (lastColumn === right - 1 && lastColumn !== x0) add(lastColumn, y, end, glyphs[5]!);
         }
     }
     return spans;
@@ -110,7 +163,7 @@ export function expand(command: Command, width: number, height: number, depth: n
 function same(a: Span, b: Span) {
     if (a === b) return true;
     if (a.left !== b.left || a.right !== b.right || a.z !== b.z || a.target !== b.target ||
-        a.foreground !== b.foreground || a.background !== b.background) return false;
+        a.foreground !== b.foreground || a.background !== b.background || a.graphic !== b.graphic) return false;
     if (a.glyphs === b.glyphs) return true;
     return Array.isArray(a.glyphs) && Array.isArray(b.glyphs) && a.glyphs.every((g, i) => g === b.glyphs![i]);
 }
@@ -198,7 +251,7 @@ export function damage(old: Span[], next: Span[], width: number): Range[] {
         visual ||= !!(before?.glyphs || after?.glyphs);
         if (before && after && before.left === after.left &&
             before.foreground === after.foreground && before.background === after.background &&
-            before.target === after.target && before.glyphs && after.glyphs) {
+            before.target === after.target && before.graphic === after.graphic && before.glyphs && after.glyphs) {
             background ||= !!before.background && before.right !== after.right;
             changedGlyphs(ranges, before.left, before.glyphs, after.glyphs);
         } else {

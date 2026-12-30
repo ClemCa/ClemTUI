@@ -1,5 +1,8 @@
 import { isSignal, unwrap, type Signal } from "./signal";
 import type { ClickHandlers } from "./mouse";
+import type { SurfaceProps } from "./surface";
+import { Image, ASCII, type ImageProps, type ASCIIProps } from "./image";
+import { Terminal, type TerminalProps } from "./subterminal";
 
 export const Fragment = Symbol("clemtui.fragment");
 export type Children = JSX.Element | string | number | null | undefined | boolean | readonly Children[];
@@ -7,6 +10,14 @@ export type OnDispose = (cleanup: () => void) => void;
 export type Render<P> = (props: P) => Children;
 export type Component<P = any> = (props: P, onDispose: OnDispose) => Children | Render<P>;
 export type TextStyle = { color?: string; background?: string; bold?: boolean; underline?: boolean; inverse?: boolean };
+
+/** A base size in cells or percent of the parent's content area, independently on each axis. */
+export type SizeProps =
+    ({ width?: number; flexWidth?: never } | { width?: never; flexWidth: number }) &
+    ({ height?: number; flexHeight?: never } | { height?: never; flexHeight: number }) & {
+        /** Share space left over after measuring siblings and gaps. */
+        expand?: { width?: boolean; height?: boolean };
+    };
 
 export enum ElementType {
     Component = "component",
@@ -17,6 +28,7 @@ export enum ElementType {
     Vertical = "vertical",
     Horizontal = "horizontal",
     Box = "box",
+    Surface = "surface",
     Text = "text"
 }
 
@@ -40,6 +52,7 @@ export namespace JSX {
         key: string | undefined;
         type: T;
         props: T extends Kind.Text ? TextStyle & { children: StringEquivalent }
+            : T extends Kind.Surface ? SurfaceProps
             : T extends keyof IntrinsicElements ? Omit<IntrinsicElements[T], "children">
             : {};
         children?: T extends Kind.Text ? never : Children;
@@ -49,12 +62,15 @@ export namespace JSX {
     export interface IntrinsicElements {
         screen: WithChildren<{ z?: number, align?: Alignment }>
         /** Relative to the parent's content origin; excluded from alignment, sizing and gaps. */
-        absolute: WithChildren<{ x?: number, y?: number, width?: number, height?: number }>
-        clickable: ClickHandlers & { key?: string | number, width?: number, height?: number, scrollY?: number, children?: JSX.Element }
-        vertical: WithChildren<{ padding?: Padding, gap?: number, align?: VerticalAlignment }>
-        horizontal: WithChildren<{ padding?: Padding, gap?: number, align?: HorizontalAlignment }>
-        box: IntrinsicAttributes & { padding?: Padding, width?: number, height?: number, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
+        absolute: WithChildren<SizeProps & { x?: number, y?: number }>
+        clickable: IntrinsicAttributes & SizeProps & ClickHandlers & { scrollY?: number, children?: JSX.Element }
+        vertical: WithChildren<SizeProps & { padding?: Padding, gap?: number, align?: VerticalAlignment }>
+        horizontal: WithChildren<SizeProps & { padding?: Padding, gap?: number, align?: HorizontalAlignment }>
+        box: IntrinsicAttributes & SizeProps & { padding?: Padding, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
         text: IntrinsicAttributes & TextStyle & { children?: StringEquivalent }
+        image: IntrinsicAttributes & ImageProps
+        ascii: IntrinsicAttributes & ASCIIProps
+        terminal: IntrinsicAttributes & TerminalProps
     }
 }
 
@@ -80,6 +96,7 @@ export type PropsFor<T extends Tag> = T extends keyof JSX.IntrinsicElements ? JS
     : T extends typeof Fragment ? WithChildren<{}>
     : T extends Component<infer P> ? P : never;
 export type ElementFor<T extends Tag> = T extends typeof Fragment ? JSX.Node<ElementType.Fragment>
+    : T extends "image" | "ascii" | "terminal" ? JSX.Node<ElementType.Component>
     : T extends keyof JSX.IntrinsicElements ? JSX.Node<Extract<ElementType, T>>
     : JSX.Node<ElementType.Component>;
 
@@ -106,6 +123,11 @@ export function jsx(
             return embedChildren(ElementType.Horizontal, transformedKey, props);
         case ElementType.Box:
             return embedChildren(ElementType.Box, transformedKey, props);
+        case "image":
+        case "ascii":
+        case "terminal":
+            return { key: transformedKey, type: ElementType.Component,
+                component: type === "terminal" ? Terminal : type === "image" ? Image : ASCII, props };
         case ElementType.Text:
             // Fold static text, leaving live inputs for the mounted binding.
             const children = props.children;
