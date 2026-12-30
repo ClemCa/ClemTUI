@@ -68,7 +68,8 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
             function dispatch(send: () => void) {
                 if (active !== session) return;
                 try {
-                    if (queued) render();
+                    // Hidden windows defer drawing, but input still needs current handlers.
+                    if (queued || terminal.offscreen(resized)) render();
                     if (active === session) send();
                 }
                 catch (cause) { fail(cause); }
@@ -96,7 +97,8 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
             }
 
             function invalidate() {
-                if (queued || active !== session) return;
+                // A viewport change will wake a hidden window with the latest signals.
+                if (queued || active !== session || terminal.offscreen(resized)) return;
                 queued = true;
                 queueMicrotask(() => { if (queued) render(); });
             }
@@ -113,9 +115,15 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                     if (active !== session) return;
                     const { commands, targets } = root.layout(width, height);
                     const frame = selection.present(drawer.compose(commands, width, height, terminal.depth, terminal.graphics.grid, force));
-                    const top = terminal.enableMouse(drawer.hits.size > 0 || selection.enabled, frame.reset);
-                    mouse.present(drawer.hits, width, targets, top);
+                    const { top, pointer } = terminal.enableMouse(drawer.hits.size > 0 || selection.enabled, frame.reset);
+                    mouse.present(drawer.hits, width, targets, top, pointer);
                     if (active !== session) return;
+                    // An input dispatch can refresh the layout while scrolled
+                    // away. Reserve the resized rows only once they're visible.
+                    if (frame.reset && terminal.offscreen(true)) {
+                        resized = true;
+                        return;
+                    }
                     if (!terminal.interactive && queued) deferred ||= frame.reset || !!frame.changes.length;
                     else {
                         terminal.present(deferred ? { ...frame, reset: true } : frame);
@@ -132,7 +140,7 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                 terminal.open(session.stop, chunk => {
                     try { input.feed(chunk); }
                     catch (cause) { fail(cause); }
-                });
+                }, invalidate);
                 process.stdout.on("resize", resize);
             } catch (cause) {
                 fail(cause);

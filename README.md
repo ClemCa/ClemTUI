@@ -62,6 +62,18 @@ terminal scrolls just enough to make room. Updates and scrolling inside the
 app reuse those rows. Stopping clears them and puts the cursor back at the
 start of the window.
 
+In Windows Terminal, move the pointer above or below the window to scroll
+history or select shell output. Move back over the visible rows to use the
+app's controls. A drag stays with the shell or app that received the press.
+While you scroll, ClemTUI keeps the last frame sent to the terminal and
+updates only visible rows. Hidden rows catch up when they reappear.
+
+ClemTUI uses Windows UI Automation to measure the focused pane and its
+scroll offset. It never requests the text of your shell history. If those
+measurements are unavailable, including in other terminals and over SSH,
+use the keyboard for the app. The terminal keeps its normal mouse selection
+and scrolling, and updates go to the live buffer.
+
 For a command that prints a result and returns to the shell, use `printOnce`:
 
 ```tsx
@@ -380,10 +392,11 @@ rows with `\n`.
   only on actual motion between cells. `focusOnHover` moves focus on motion.
   Text editors get first chance to handle typing and navigation.
 
-Mouse input needs a terminal with SGR mouse support. A local window also
-needs cursor position reports to locate mouse events. Keyboard input works
-without them. Painted cells block earlier targets; transparent box interiors
-let clicks through.
+Mouse input needs a terminal with SGR mouse support. A [local window](#run-in-a-local-window)
+also needs cursor position reports and access to the pane's viewport to
+limit mouse input to its own rows. Keyboard input works without them.
+Painted cells block earlier targets; transparent box interiors let clicks
+through.
 
 ## Images
 

@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { Terminal } from "@xterm/headless";
 import { CreateSignal, CreateTUI, ScrollBox, type Component, type TUI } from "clemtui";
+import { LocalWindow } from "./local-window";
 
 function readLines(vt: Terminal) {
     const buffer = vt.buffer.active;
@@ -141,6 +142,124 @@ test("reserving space at the bottom scrolls once; local updates leave scrollback
     expect(tty.lines()).toEqual(["a", "b", "c", "", "", ""]);
     expect(screen.cursorY).toBe(1);
     expect(screen.cursorX).toBe(0);
+});
+
+// Supply the same observations as a native terminal, using xterm's real
+// scrollback offset. Keep rendering, input, and mouse mode changes intact.
+function viewport(vt: Terminal) {
+    let update!: (pointer?: { x: number; y: number; down: boolean }) => void;
+    const watch = spyOn(LocalWindow.prototype, "watch").mockImplementation(function (this: LocalWindow, invalidate) {
+        update = pointer => {
+            const { baseY, viewportY } = vt.buffer.active;
+            if (this.update({ scroll: baseY - viewportY, pointer })) invalidate();
+        };
+    });
+    return {
+        scroll(lines: number) { vt.scrollLines(lines); update(); },
+        point(y: number, down = false) { update({ x: 1, y, down }); },
+        [Symbol.dispose]() { watch.mockRestore(); },
+    };
+}
+
+test("local updates wait for hidden rows and catch up as they come back into view", async () => {
+    using tty = host(12, 5);
+    using view = viewport(tty.vt);
+    const history = ["a", "b", "c", "d", "e", "f", "g"];
+    await tty.write(history.join("\r\n") + "\r\n");
+    const label = CreateSignal("one\ntwo\nthree");
+    const renders: string[] = [];
+    const app = tty.run(() => {
+        renders.push(label.value);
+        return <selectable><text>{label.value}</text></selectable>;
+    }, 3);
+    await tty.flush();
+    tty.send(tty.replies.shift()!);
+    view.scroll(-1);
+    label.value = "One\n\nhidden";
+    await tty.flush();
+    expect(tty.lines()).toEqual([...history, "One", "", "three"]);
+    view.scroll(-3);
+    label.value = "skipped\nframe";
+    expect(await tty.flush()).toBe("");
+    label.value = "猫\nback\n";
+    expect(await tty.flush()).toBe("");
+    expect(renders.at(-1)).toBe("One\n\nhidden");
+    view.scroll(2);
+    await tty.flush();
+    expect(tty.lines()).toEqual([...history, "猫", "", "three"]);
+    view.scroll(2);
+    await tty.flush();
+    expect(tty.lines()).toEqual([...history, "猫", "back", ""]);
+    view.scroll(-4);
+    app.stop();
+    await tty.flush();
+    expect(tty.lines()).toEqual([...history, "", "", ""]);
+    expect(tty.vt.buffer.active.viewportY).toBe(1);
+});
+
+test("input can reach updated handlers while a hidden resize waits for the window to return", async () => {
+    using tty = host(12, 4);
+    using view = viewport(tty.vt);
+    await tty.write("a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n");
+    const text = CreateSignal("before");
+    const keys: string[] = [];
+    tty.run(() => {
+        const label = text.value;
+        return <clickable focusable onKey={e => { keys.push(label + e.key); }}>
+            <text>{label}</text>
+        </clickable>;
+    }, 2);
+    await tty.flush();
+    tty.send(tty.replies.shift()!);
+    await tty.flush();
+    view.scroll(-4);
+    tty.resize(14, 4);
+    text.value = "after";
+    tty.send("!");
+    expect(keys).toEqual(["after!"]);
+    expect(await tty.flush()).toBe("");
+    view.scroll(4);
+    await tty.flush();
+    expect(tty.lines()).toEqual(["a", "b", "c", "d", "e", "f", "after", ""]);
+});
+
+test("only visible local rows capture the mouse and a drag stays with its starting owner", async () => {
+    using tty = host(12, 5);
+    using view = viewport(tty.vt);
+    await tty.write("a\r\nb\r\nc\r\nd\r\ne\r\n");
+    const clicks: number[] = [];
+    const app = tty.run(() => <clickable onClick={e => clicks.push(e.y)}>
+        <text>{"one\ntwo\nthree"}</text>
+    </clickable>, 3);
+    await tty.flush();
+    tty.send(tty.replies.shift()!);
+    view.point(1);
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("none");
+    view.point(3, true); // A native selection crosses the menu.
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("none");
+    view.point(3);
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("any");
+    expect(app.mousePosition).toEqual({ x: 1, y: 1 });
+    view.point(1, true);
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("any");
+    view.point(1);
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("none");
+    expect(app.mousePosition).toBeUndefined();
+    view.scroll(-2);
+    view.point(4);
+    await tty.flush();
+    expect(app.mousePosition).toEqual({ x: 1, y: 0 });
+    tty.send("\x1b[<0;2;3M\x1b[<0;2;3m"); // Host reports live buffer coordinates.
+    expect(clicks).toEqual([0]);
+    view.scroll(-1);
+    await tty.flush();
+    expect(tty.vt.modes.mouseTrackingMode).toBe("none");
+    expect(app.mousePosition).toBeUndefined();
 });
 
 test("full-width local rows survive narrower, shorter and taller terminals without leaking into history", async () => {
@@ -347,6 +466,9 @@ test("cursor reports can be split or pending across a resize; F3 and keyboard in
     tty.send("1R\x1b[<0;2;3M\x1b[<0;2;3m");
     expect(clicks).toEqual([]);
     tty.send("\x1b[2;1R\x1b[<0;2;2M\x1b[<0;2;2m\x1b[1;1R");
+    await tty.flush();
+    // A cursor report alone can't tell us where the user is in scrollback.
+    expect(tty.vt.modes.mouseTrackingMode).toBe("none");
     expect(clicks).toEqual([0]);
     expect(keys).toEqual(["a", "F3", "F3", "F3"]);
 });

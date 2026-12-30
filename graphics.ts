@@ -168,7 +168,8 @@ export class Graphics {
             }
         }
         if (!this.protocol || !this.size || (!frame.wantsPixels && !this.active.size)) return query + text;
-        const next = frame.wantsPixels ? tiles(frame) : new Map<number, Tile>();
+        // A clipped local frame may still contain previously drawn images.
+        const next = tiles(frame);
         let output = "";
         for (const [key, tile] of next) {
             const old = this.active.get(key);

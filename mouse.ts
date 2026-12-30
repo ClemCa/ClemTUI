@@ -76,7 +76,8 @@ export class Mouse {
         return hit;
     }
 
-    present(cells: Map<number, number>, width: number, targets: Map<number, Target>, top: number | null = 0) {
+    present(cells: Map<number, number>, width: number, targets: Map<number, Target>, top: number | null = 0,
+        pointer?: { x: number; y: number } | null) {
         this.cells = cells;
         this.targets = targets;
         this.width = width;
@@ -90,7 +91,11 @@ export class Mouse {
         // If every target disappeared, we can deliver the leave even before a reply.
         const oldTop = this.top;
         this.top = top ?? oldTop;
-        if (this.pointer && (!this.locating || !cells.size)) this.move(this.pointer.x, this.pointer.y + oldTop - this.top);
+        if (pointer === null) {
+            if (this.hovered) this.move(-1, -1);
+            this.pointer = this.pressed = undefined;
+        } else if (pointer && !this.locating) this.move(pointer.x, pointer.y - this.top);
+        else if (this.pointer && (!this.locating || !cells.size)) this.move(this.pointer.x, this.pointer.y + oldTop - this.top);
         if (this.locating) this.pending = "";
         if (!cells.size && !this.selection?.enabled) {
             this.pending = "";

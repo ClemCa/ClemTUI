@@ -122,22 +122,26 @@ export class Terminal {
         return this.local?.report(sequence) || this.graphics.report(sequence);
     }
 
+    offscreen(resized: boolean) {
+        return this.local?.offscreen(resized) ?? false;
+    }
+
     copy(text: string) {
         // OSC 52 writes to the terminal's clipboard, including across SSH.
         if (this.restoreInput && text) process.stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
     }
 
     enableMouse(enabled: boolean, reset = false) {
-        const top = this.local ? this.local.origin(enabled, reset, !!this.restoreInput) : 0;
-        enabled &&= top !== null;
+        const state = this.local?.mouseState(enabled, reset, !!this.restoreInput);
+        if (state) enabled &&= state.top !== null && state.capture;
         if (this.restoreInput && this.mouseEnabled !== enabled) {
             this.mouseEnabled = enabled;
             process.stdout.write(enabled ? "\x1b[?1003h\x1b[?1006h" : "\x1b[?1006l\x1b[?1003l");
         }
-        return top;
+        return state ?? { top: 0, pointer: undefined };
     }
 
-    open(stop: () => void, receive: (chunk: string) => void) {
+    open(stop: () => void, receive: (chunk: string) => void, invalidate: () => void) {
         if (!this.interactive) return;
         if (owner) throw new Error("Another ClemTUI app is using this terminal");
         owner = this;
@@ -159,6 +163,7 @@ export class Terminal {
             input.setRawMode(true);
             input.on("data", onData);
             input.resume();
+            this.local?.watch(invalidate);
         }
         // Kitty before 0.33 sends a second literal Tab/Enter/Backspace on
         // release with flag 2 alone. Ask for explicit keys (8) and text (16).
@@ -168,6 +173,11 @@ export class Terminal {
 
     present(frame: Frame) {
         if (this.interactive) {
+            if (this.local) {
+                const visible = this.local.visible(frame);
+                if (!visible) return;
+                frame = visible;
+            }
             const move = this.local ? relative : undefined;
             const changes = this.graphics.present(frame, frameDiff(frame, move), !!this.restoreInput, move);
             const output = this.local ? this.local.present(frame, changes) : changes;

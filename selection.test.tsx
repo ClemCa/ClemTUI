@@ -235,7 +235,7 @@ test("changing a wide character under the press or resizing mid-drag cancels sel
 test("a text-only app tracks the mouse and copies rendered text on Ctrl+C before resuming normal exit", async () => {
     let receive!: (chunk: string) => void;
     using open = spyOn(Terminal.prototype, "open").mockImplementation((_, send) => { receive = send; });
-    using mouse = spyOn(Terminal.prototype, "enableMouse").mockReturnValue(0);
+    using mouse = spyOn(Terminal.prototype, "enableMouse").mockReturnValue({ top: 0, pointer: undefined });
     using present = spyOn(Terminal.prototype, "present").mockImplementation(() => {});
     using copy = spyOn(Terminal.prototype, "copy").mockImplementation(() => {});
     const app = CreateTUI(() => <selectable><text>{"\x1b[31mred\x1b[0m\t猫"}</text></selectable>, {});

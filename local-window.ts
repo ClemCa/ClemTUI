@@ -1,5 +1,7 @@
 import { isatty } from "node:tty";
-import type { Frame, Row } from "./drawer";
+import { diffCells, type Frame, type Row } from "./drawer";
+
+type View = { scroll: number; pointer?: { x: number; y: number; down: boolean } };
 
 // Each frame saves the top-left corner once. Text and images can then visit
 // any cell without needing the absolute position of the window.
@@ -27,12 +29,92 @@ export class LocalWindow {
     private pending = 0;
     private top: number | null = null;
     private track = false;
+    private mouse = false;
+    private scroll = 0;
+    private clipped = false;
+    private unwatch?: () => void;
+    private capture = false;
+    private pointer?: { x: number; y: number } | null;
 
     constructor(readonly height: number) {}
 
-    origin(mouse: boolean, reset: boolean, canQuery: boolean) {
-        this.track = canQuery && (mouse || this.reflow === "tmux");
-        return reset ? null : this.top;
+    watch(invalidate: () => void) {
+        if (this.reflow !== "conpty" || !process.env.WT_SESSION || process.env.TERM_PROGRAM === "ClemTUI") return;
+        try {
+            const { openViewport } = require("./windows-viewport") as typeof import("./windows-viewport");
+            const host = openViewport();
+            if (!host) return;
+            const timer = setInterval(() => {
+                try {
+                    if (this.update(host.sample(this.mouse))) invalidate();
+                } catch {
+                    // A detached pane or unavailable accessibility provider must
+                    // never leave the terminal stuck in pane-wide mouse mode.
+                    this.unwatch?.();
+                    this.unwatch = undefined;
+                    this.update({ scroll: 0 });
+                    invalidate();
+                }
+            }, 32).unref();
+            this.unwatch = () => { clearInterval(timer); host.close(); };
+        } catch { /* No host view. Leave scrolling and selection with the terminal. */ }
+    }
+
+    update({ scroll, pointer }: View) {
+        // The cursor report and Windows Terminal's SGR events are in live
+        // buffer coordinates. Only the physical pointer needs translation.
+        const y = (pointer?.y ?? -1) - scroll;
+        const inside = !!pointer && this.top !== null && pointer.x >= 0 && pointer.x < process.stdout.columns &&
+            y >= this.top && y < this.top + this.previous.length && pointer.y >= 0 && pointer.y < process.stdout.rows;
+        const capture = this.mouse && (pointer?.down ? this.capture : inside);
+        if (this.scroll === scroll && this.capture === capture) return false;
+        this.scroll = scroll;
+        if (capture || this.capture) this.pointer = capture && inside ? { x: pointer.x, y } : null;
+        this.capture = capture;
+        return true;
+    }
+
+    // Let the frame that releases mouse tracking through. After a resize the
+    // old top is unreliable, but a full screen of history still hides the app.
+    offscreen(resized: boolean) {
+        return this.scroll > 0 && !this.capture && this.pointer === undefined &&
+            this.scroll + (resized ? 0 : this.top ?? 0) >= process.stdout.rows;
+    }
+
+    mouseState(mouse: boolean, reset: boolean, canQuery: boolean) {
+        this.mouse = mouse && canQuery;
+        this.track = canQuery && (mouse || !!this.unwatch || this.reflow === "tmux");
+        if (this.capture && (!this.mouse || reset)) {
+            this.capture = false;
+            this.pointer = null;
+        }
+        const pointer = this.pointer;
+        this.pointer = undefined;
+        return { top: reset ? null : this.top, capture: this.capture, pointer };
+    }
+
+    // Keep the rows actually sent to the terminal, independently of the
+    // drawer's latest frame. On return even an unchanged app may need a diff.
+    visible(frame: Frame): Frame | undefined {
+        if (frame.reset || this.top === null || (!this.scroll && !this.clipped)) {
+            this.clipped = false;
+            return frame;
+        }
+        const start = this.top + this.scroll;
+        const first = Math.max(0, -start);
+        const end = Math.min(frame.rows.length, process.stdout.rows - start);
+        this.clipped = first > 0 || end < frame.rows.length;
+        if (first >= end) return;
+        const rows = this.previous.slice(), changes: Frame["changes"] = [];
+        for (let y = first; y < end; y++) {
+            const row = frame.rows[y]!;
+            if (row === rows[y]) continue;
+            const runs: number[] = [];
+            diffCells(rows[y]!, row, runs);
+            if (runs.length) changes.push({ y, runs });
+            rows[y] = row;
+        }
+        return { ...frame, rows, changes };
     }
 
     // Count physical rows after the host has rewrapped the old frame. A wide
@@ -135,6 +217,8 @@ export class LocalWindow {
     }
 
     clear() {
+        this.unwatch?.();
+        this.unwatch = undefined;
         if (!this.previous.length) return "";
         const rows = Math.min(process.stdout.rows || 24, this.previous.length);
         // ConPTY needs a hard line break to detach the continuations on exit.
