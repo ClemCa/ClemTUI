@@ -235,7 +235,7 @@ function Settings() {
     return () => <>
         <screen>
             <Panel title="Project" width={36}>
-                <TextInput value={name} onChange={s => { name.value = s; }} />
+                <TextInput width="auto" minWidth={8} maxWidth={32} value={name} onChange={s => { name.value = s; }} />
                 <Checkbox checked={tests} onChange={v => { tests.value = v; }}>Run tests</Checkbox>
                 <Button disabled={!name.value.trim()} onClick={() =>
                     notify(`${name.value}: tests ${tests.value ? "on" : "off"}`, "success")
@@ -253,7 +253,7 @@ CreateTUI(Settings, {}).run();
 | --- | --- |
 | `Button` | A label or element with `onClick` for keyboard and mouse activation. |
 | `Checkbox`, `Switch` | Boolean `checked` state and a text label. |
-| `TextInput` | Single-line Unicode editing with `label`, `placeholder`, `width`, `maxLength`, `mask`, `error`, `onSubmit` and `onCancel`. Masking only changes the display. |
+| `TextInput` | Single-line Unicode editing with `label`, `placeholder`, `width`, `minWidth`, `maxWidth`, `maxLength`, `mask`, `error`, `onSubmit` and `onCancel`. Masking only changes the display. |
 | `Slider` | Choose a number with `min`, `max`, `step` and track `width`. Click the track or use Left/Right, Home and End. |
 | `Tabs`, `NavigationMenu` | Horizontal or vertical choices. The selected option can provide a `content` panel. |
 | `Select`, `RadioGroup` | Dropdown or visible single-choice group. Escape closes an open dropdown. |
@@ -268,6 +268,12 @@ CreateTUI(Settings, {}).run();
 | `Dialog`, `CommandPalette` | Mount beside the main screen. Both contain focus and call `onClose` on Escape. `Dialog` takes `onConfirm`; the palette filters `options` and calls `onSelect`. |
 | `Toast`, `CreateToasts()` | Mount a keyed message or a shared `<Toasts />` queue. `notify(message, tone, duration)` returns an ID for `dismiss(id)`. Click to dismiss. The default is 3,000 ms; zero keeps it visible. |
 | `Image`, `ASCII`, `Terminal` | [Show an image](#images) or [run a program in a pane](#embedded-terminals). |
+
+`TextInput` defaults to 22 cells. Set `width="auto"` to fit the displayed text
+or empty field's placeholder, plus one cell for the caret. `minWidth` and
+`maxWidth` bound the inner width. At the maximum, the text scrolls horizontally.
+For a resizable panel, pass its available width minus three cells for the focus
+marker and brackets as a reactive `maxWidth`.
 
 Choice controls accept `options` as strings or `{ value, label, disabled?, content? }`
 objects with unique string values. Each group is one Tab stop. `onNavigate`

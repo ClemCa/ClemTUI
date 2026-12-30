@@ -203,6 +203,27 @@ test("single-line editing handles Unicode, split keys, paste, masking and submit
     expect(submissions[1]).toBe("B Cé!");
 });
 
+test("auto width grows and shrinks in cells and scrolls at the cap", () => {
+    const cap = CreateSignal(5);
+    using app = mount(() => <TextInput width="auto" minWidth={3} maxWidth={cap} />);
+    expect(app.send("a")).toContain("[a│ ]");
+    expect(app.send("猫")).toContain("[a猫│]");
+    expect(app.send("bc")).toContain("[猫bc│]");
+    cap.value = 6;
+    expect(app.render()).toContain("[a猫bc│]");
+    expect(app.send("\x7f\x7f")).toContain("[a猫│]");
+});
+
+test("auto width measures the placeholder and masked graphemes, reserving space on blur", () => {
+    using app = mount(() => <vertical>
+        <TextInput width="auto" placeholder="Name" mask />
+        <Button>Next</Button>
+    </vertical>);
+    expect(app.render()).toContain("[│Name]");
+    expect(app.send("猫e\u0301")).toContain("[••│]");
+    expect(app.send("\t")).toContain("[•• ]");
+});
+
 test("held arrows stop at text boundaries and fresh presses move focus in either direction", () => {
     using app = mount(() => <horizontal>
         <Button>Before</Button>

@@ -15,7 +15,9 @@ export type TextInputProps = ControlProps & {
     value?: string;
     defaultValue?: string;
     placeholder?: string;
-    width?: number;
+    width?: number | "auto";
+    minWidth?: number;
+    maxWidth?: number;
     maxLength?: number;
     mask?: boolean;
     error?: string;
@@ -33,8 +35,13 @@ export function TextInput(initial: TextInputProps) {
         const { value, change } = bindValue(local, props.value, props.onChange);
         const chars = split(singleLine(value));
         const pos = Math.min(chars.length, caret.value);
-        const width = Math.max(1, Math.floor(props.width ?? 22));
         const display = read(props.mask) ? chars.map(() => "•") : chars;
+        const placeholder = chars.length ? "" : singleLine(read(props.placeholder) ?? "");
+        const requested = read(props.width) ?? 22;
+        // Reserve the caret cell even when blurred so focus never shifts siblings.
+        const desired = requested === "auto" ? Bun.stringWidth(display.join("") || placeholder) + 1 : requested;
+        const width = Math.max(1, Math.floor(Math.min(read(props.maxWidth) ?? Infinity,
+            Math.max(read(props.minWidth) ?? 1, desired))));
         let start = pos, before = 0;
         while (start && before + Bun.stringWidth(display[start - 1]!) < width) {
             before += Bun.stringWidth(display[--start]!);
@@ -75,7 +82,7 @@ export function TextInput(initial: TextInputProps) {
         });
 
         const left = display.slice(start, pos).join("");
-        const right = chars.length ? display.slice(pos) : split(singleLine(read(props.placeholder) ?? ""));
+        const right = chars.length ? display.slice(pos) : split(placeholder);
         let line = left + (control.active ? "│" : "");
         let cells = Bun.stringWidth(line);
         for (const char of right) {
