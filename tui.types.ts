@@ -1,4 +1,4 @@
-import { CreateTUI, type Signal } from "./index";
+import { CreateTUI, type Signal, type TUIOptions } from "./index";
 import type { JSX } from "./jsx-runtime";
 
 // Compile-only checks: the page defines each prop's underlying type.
@@ -10,6 +10,9 @@ function check(count: Signal<number>, label: Signal<string>, state: Signal<{ cou
     CreateTUI(reactive, { count: 1 });
     CreateTUI(reactive, { count });
     CreateTUI(plain, state);
+    const options: TUIOptions = { localHeight: 6 };
+    CreateTUI(reactive, { count }, options);
+    CreateTUI(plain, state, { localHeight: 1 });
     CreateTUI((props: Signal<{ count: number }>) => view, { count: 1 });
     CreateTUI((props: Signal<{ count: number }>) => view, state);
     CreateTUI((props: { count: Signal<number>; label: string }) => view, { count: 1, label });
@@ -20,4 +23,6 @@ function check(count: Signal<number>, label: Signal<string>, state: Signal<{ cou
     CreateTUI(plain, { count: label });
     // @ts-expect-error A required prop cannot be omitted.
     CreateTUI(reactive, {});
+    // @ts-expect-error The row count is a number.
+    CreateTUI(plain, { count: 1 }, { localHeight: "6" });
 }

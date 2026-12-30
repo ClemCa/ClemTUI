@@ -2,6 +2,7 @@ import { ElementType, type JSX, type Padding, type SizeProps, type TextStyle } f
 import { LayoutText } from "./text-layout";
 import type { Command } from "./drawer";
 import type { Target } from "./mouse";
+import type { SelectionScope } from "./selection";
 
 export type Region = Readonly<{
     x: number;
@@ -17,9 +18,10 @@ export type Region = Readonly<{
     target?: number;
 }>;
 
-type Kind = Exclude<ElementType, ElementType.Component>;
+type Kind = Exclude<ElementType, ElementType.Component | ElementType.Selectable>;
 export type LayoutElement = {
-    [K in Kind]: { type: K; props: K extends ElementType.Text ? TextStyle & { children: string } : JSX.Node<K>["props"] }
+    [K in Kind]: { type: K; props: K extends ElementType.Text
+        ? TextStyle & { children: string; scope?: SelectionScope } : JSX.Node<K>["props"] }
 }[Kind];
 type Size = { width: number; height: number };
 type Axis = keyof Size;
@@ -139,7 +141,7 @@ export class LayoutNode {
             element.props.children === old.props.children) {
             const a = element.props, b = old.props;
             if (a.color !== b.color || a.background !== b.background || a.bold !== b.bold ||
-                a.underline !== b.underline || a.inverse !== b.inverse) this.invalidate(false);
+                a.underline !== b.underline || a.inverse !== b.inverse || a.scope !== b.scope) this.invalidate(false);
             return;
         }
         // Joining or leaving an expansion group can change siblings even when

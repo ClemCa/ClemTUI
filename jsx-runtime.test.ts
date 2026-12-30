@@ -13,6 +13,16 @@ test("nested nodes retain their typed props", () => {
     expect(text.props.children).toBe("Count: 2");
 });
 
+test("selectable is a keyed intrinsic with separate children and selection handler", () => {
+    const children = ["prefix", jsx("text", { children: "suffix" })];
+    const onSelect = (text: string) => {};
+    const node = jsxDEV("selectable", { children, onSelect }, 42);
+    expect(node.type).toBe(ElementType.Selectable);
+    expect(node.key).toBe("42");
+    expect(node.props.onSelect).toBe(onSelect);
+    expect(node.children).toBe(children);
+});
+
 function checkTypes(element: JSX.Element) {
     if (element.type === ElementType.Box) {
         const width: number | undefined = element.props.width;

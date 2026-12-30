@@ -6,11 +6,17 @@ import { Tree } from "./tree";
 import { Drawer } from "./drawer";
 import { Terminal } from "./terminal";
 import { Mouse } from "./mouse";
+import { Selection } from "./selection";
 
 type Page<T> = Component<T>;
 type Input<T> = T | Signal<T>;
 type Fields<T> = { [K in keyof T]: Input<UnwrapSignal<T[K]>> };
 type PageProps<T> = Fields<UnwrapSignal<T>> | Signal<UnwrapSignal<T>>;
+
+export type TUIOptions = {
+    /** Use this many rows from the current line on the normal screen, capped at the terminal height. */
+    localHeight?: number;
+};
 
 export type TUI = {
     readonly mousePosition: Mouse["position"];
@@ -18,15 +24,20 @@ export type TUI = {
     stop(): void;
 };
 
-export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PageProps<T>>): TUI {
+export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PageProps<T>>,
+    { localHeight }: TUIOptions = {}): TUI {
+    if (localHeight !== undefined && (!Number.isSafeInteger(localHeight) || localHeight < 1)) {
+        throw new RangeError("localHeight must be a positive integer");
+    }
     let active: { stop(): void; mouse: Mouse } | undefined;
     return {
         get mousePosition() { return active?.mouse.position; },
         run(onError) {
             if (active) return;
             let queued = false, resized = false, deferred = false;
-            const terminal = new Terminal();
-            const mouse = new Mouse();
+            const terminal = new Terminal(localHeight);
+            const selection = new Selection(invalidate);
+            const mouse = new Mouse(selection);
             const drawer = new Drawer();
             const tree = new Tree(page, pageSignals(props), invalidate);
             const session = {
@@ -48,9 +59,15 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                 }
                 catch (cause) { fail(cause); }
             }
-            const input = new TerminalInput(event => dispatch(() => mouse.focus.key(event)),
-                report => dispatch(() => mouse.feed(report)), session.stop, () => mouse.focus.capturesCtrlC,
-                report => { if (terminal.graphics.report(report)) invalidate(); });
+            const input = new TerminalInput(event => dispatch(() => {
+                if (!selection.key(event, text => terminal.copy(text))) mouse.focus.key(event);
+            }), report => dispatch(() => mouse.feed(report)), session.stop,
+                () => selection.active || mouse.focus.capturesCtrlC,
+                report => {
+                    if (!terminal.report(report)) return false;
+                    invalidate();
+                    return true;
+                });
             active = session;
 
             function fail(cause: unknown) {
@@ -81,9 +98,9 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
                     const root = tree.refresh(force);
                     if (active !== session) return;
                     const { commands, targets } = root.layout(width, height);
-                    const frame = drawer.compose(commands, width, height, terminal.depth, terminal.graphics.grid);
-                    terminal.enableMouse(drawer.hits.size > 0);
-                    mouse.present(drawer.hits, width, targets);
+                    const frame = selection.present(drawer.compose(commands, width, height, terminal.depth, terminal.graphics.grid, force));
+                    const top = terminal.enableMouse(drawer.hits.size > 0 || selection.enabled, frame.reset);
+                    mouse.present(drawer.hits, width, targets, top);
                     if (active !== session) return;
                     if (!terminal.interactive && queued) deferred ||= frame.reset || !!frame.changes.length;
                     else {

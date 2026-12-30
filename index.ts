@@ -1,5 +1,5 @@
 export { CreateSignal, DerivedSignal, SetSignal, type Signal, type WritableSignal } from "./signal";
-export { CreateTUI, type TUI } from "./tui";
+export { CreateTUI, type TUI, type TUIOptions } from "./tui";
 export type { ClickEvent, PointerEvent } from "./mouse";
 export type { Component, Children, JSX, SizeProps, TextStyle, OnDispose, Render } from "./jsx-runtime";
 export type { KeyEvent, Navigation } from "./keyboard";

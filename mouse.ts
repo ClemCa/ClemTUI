@@ -1,5 +1,6 @@
 import type { Region } from "./layout";
 import { Focus, type KeyEvent, type Navigation } from "./keyboard";
+import type { Selection } from "./selection";
 
 export type PointerEvent = { x: number; y: number; localX: number; localY: number };
 export type ClickEvent = PointerEvent & {
@@ -41,11 +42,15 @@ export class Mouse {
     private cells = new Map<number, number>();
     private targets = new Map<number, Target>();
     private width = 0;
+    private top = 0;
+    private locating = false;
     private hovered?: Target;
     private pointer?: { x: number; y: number };
 
+    constructor(private selection?: Selection) {}
+
     get position(): Readonly<{ x: number; y: number }> | undefined {
-        return this.pointer;
+        return this.locating ? undefined : this.pointer;
     }
 
     private move(x: number, y: number, motion = false) {
@@ -71,29 +76,37 @@ export class Mouse {
         return hit;
     }
 
-    present(cells: Map<number, number>, width: number, targets: Map<number, Target>) {
+    present(cells: Map<number, number>, width: number, targets: Map<number, Target>, top: number | null = 0) {
         this.cells = cells;
         this.targets = targets;
         this.width = width;
         this.focus.present(cells, targets);
-        if (this.pressed && (targets.get(this.pressed.id)?.handlers.disabled ||
+        this.locating = top === null;
+        if (this.pressed && (this.top !== top || targets.get(this.pressed.id)?.handlers.disabled ||
             !cells.values().some(id => id === this.pressed?.id))) {
             this.pressed = undefined;
         }
-        if (this.pointer) this.move(this.pointer.x, this.pointer.y);
-        if (!cells.size) {
+        // A stationary pointer stays on the same terminal row when the window moves.
+        // If every target disappeared, we can deliver the leave even before a reply.
+        const oldTop = this.top;
+        this.top = top ?? oldTop;
+        if (this.pointer && (!this.locating || !cells.size)) this.move(this.pointer.x, this.pointer.y + oldTop - this.top);
+        if (this.locating) this.pending = "";
+        if (!cells.size && !this.selection?.enabled) {
             this.pending = "";
             this.pointer = undefined;
         }
     }
 
     feed(chunk: string, now = performance.now()) {
+        if (this.locating) return;
         const input = this.pending + chunk;
         this.pending = "";
         for (const match of input.matchAll(/\x1b\[<(\d{1,3});(\d{1,6});(\d{1,6})([Mm])/g)) {
-            const x = Number(match[2]) - 1, y = Number(match[3]) - 1;
+            const x = Number(match[2]) - 1, y = Number(match[3]) - 1 - this.top;
             const button = Number(match[1]) & ~28;
             const target = this.move(x, y, (button & 32) !== 0);
+            if (button === 32 && this.selection?.drag(x, y)) this.pressed = undefined;
             if (button === 64 || button === 65) {
                 for (let item = target; item; item = this.targets.get(item.region.target ?? 0)) {
                     if (item.handlers.onWheel) {
@@ -104,6 +117,8 @@ export class Mouse {
             }
             if (button !== 0) continue;
             const press = match[4] === "M";
+            if (press) this.selection?.press(x, y);
+            else if (this.selection?.release(x, y)) this.pressed = undefined;
             const previous = this.pressed;
             this.pressed = press && target && !target.handlers.disabled ? { id: target.id, start: now } : undefined;
             if (!target || target.handlers.disabled) continue;

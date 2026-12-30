@@ -1,5 +1,6 @@
 import { isSignal, unwrap, type Signal } from "./signal";
 import type { ClickHandlers } from "./mouse";
+import type { SelectionScope } from "./selection";
 import type { SurfaceProps } from "./surface";
 import { Image, ASCII, type ImageProps, type ASCIIProps } from "./image";
 import { Terminal, type TerminalProps } from "./subterminal";
@@ -25,6 +26,7 @@ export enum ElementType {
     Screen = "screen",
     Absolute = "absolute",
     Clickable = "clickable",
+    Selectable = "selectable",
     Vertical = "vertical",
     Horizontal = "horizontal",
     Box = "box",
@@ -64,6 +66,8 @@ export namespace JSX {
         /** Relative to the parent's content origin; excluded from alignment, sizing and gaps. */
         absolute: WithChildren<SizeProps & { x?: number, y?: number }>
         clickable: IntrinsicAttributes & SizeProps & ClickHandlers & { scrollY?: number, children?: JSX.Element }
+        /** Allow a drag to select visible descendant text without adding a layout box. */
+        selectable: WithChildren<SelectionScope>
         vertical: WithChildren<SizeProps & { padding?: Padding, gap?: number, align?: VerticalAlignment }>
         horizontal: WithChildren<SizeProps & { padding?: Padding, gap?: number, align?: HorizontalAlignment }>
         box: IntrinsicAttributes & SizeProps & { padding?: Padding, border?: { type: "line" | "double" | "round" | "bold", color?: string }, background?: { color?: string }, children?: JSX.Element }
@@ -117,6 +121,8 @@ export function jsx(
             return embedChildren(ElementType.Absolute, transformedKey, props);
         case ElementType.Clickable:
             return embedChildren(ElementType.Clickable, transformedKey, props);
+        case ElementType.Selectable:
+            return embedChildren(ElementType.Selectable, transformedKey, props);
         case ElementType.Vertical:
             return embedChildren(ElementType.Vertical, transformedKey, props);
         case ElementType.Horizontal:

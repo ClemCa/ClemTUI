@@ -5,6 +5,7 @@ import type { Bitmap, PixelGrid } from "./surface";
 import { sixel } from "./sixel";
 
 type Protocol = "kitty" | "iterm" | "sixel";
+export type Position = (y: number, x: number) => string;
 type Tile = {
     graphic: Graphic;
     left: number; top: number; right: number; bottom: number;
@@ -80,7 +81,7 @@ function png({ width, height, data }: Omit<Bitmap, "visible">) {
     ]).toString("base64");
 }
 
-function draw(tile: Tile, grid: PixelGrid, protocol: Protocol): string {
+function draw(tile: Tile, grid: PixelGrid, protocol: Protocol, position?: Position): string {
     const { left, top, right, bottom, id } = tile;
     const cols = right - left, lines = bottom - top;
     // Keep individual OSCs below 1 MiB, even for incompressible RGBA.
@@ -90,11 +91,11 @@ function draw(tile: Tile, grid: PixelGrid, protocol: Protocol): string {
         const middle = horizontal ? left + Math.floor(cols / 2) : top + Math.floor(lines / 2);
         const a = horizontal ? { ...tile, right: middle } : { ...tile, bottom: middle };
         const b = horizontal ? { ...tile, left: middle } : { ...tile, top: middle };
-        return draw(a, grid, protocol) + draw(b, grid, protocol);
+        return draw(a, grid, protocol, position) + draw(b, grid, protocol, position);
     }
     const image = crop(tile, grid);
     const { width, height, data } = image;
-    let output = `\x1b[${top + 1};${left + 1}H`;
+    let output = position ? position(top, left) : `\x1b[${top + 1};${left + 1}H`;
     if (protocol === "sixel") return output + sixel(image, left * grid.cellWidth, top * grid.cellHeight);
     if (protocol === "iterm") {
         return output + `\x1b]1337;File=inline=1;width=${cols};height=${lines};preserveAspectRatio=0;doNotMoveCursor=1:${png(image)}\x07`;
@@ -118,9 +119,8 @@ export class Graphics {
     private askedForSize = false;
     private askedForSixel = false;
     private active = new Map<number, Tile>();
-    private nextId = 1;
 
-    constructor(env: NodeJS.ProcessEnv, color: boolean) {
+    constructor(env: NodeJS.ProcessEnv, color: boolean, private nextId = 1) {
         const term = env.TERM, program = env.TERM_PROGRAM;
         this.enabled = color && !env.TMUX && !env.STY && !/^(?:screen|tmux|dumb)/.test(term ?? "") && program !== "ClemTUI";
         if (!this.enabled) return;
@@ -152,7 +152,7 @@ export class Graphics {
         return this.grid !== before;
     }
 
-    present(frame: Frame, text: string, canQuery: boolean) {
+    present(frame: Frame, text: string, canQuery: boolean, position?: Position) {
         if (!this.enabled) return text;
         // Measure the first proportional image, even in block mode. Probe
         // SIXEL separately so enabling highRes doesn't change the fit.
@@ -179,7 +179,7 @@ export class Graphics {
                 continue;
             }
             tile.id = this.nextId++;
-            output += draw(tile, this.size, this.protocol);
+            output += draw(tile, this.size, this.protocol, position);
         }
         const remove = this.clear();
         this.active = next;

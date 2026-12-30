@@ -47,6 +47,30 @@ bun run app.tsx
 Press **Enter** to add one. Press **Tab**, then **Enter** to reset. You can
 also click either button. **Ctrl+C** exits and restores the terminal.
 
+### Run in a local window
+
+To keep earlier terminal output visible, replace the last line of the counter
+example with:
+
+```tsx
+CreateTUI(Counter, {}, { localHeight: 6 }).run();
+```
+
+Start on a fresh line. The window uses the full terminal width and up to six
+rows starting on that line. If there's too little space below the cursor, the
+terminal scrolls just enough to make room. Updates and scrolling inside the
+app reuse those rows. Stopping clears them and puts the cursor back at the
+start of the window.
+
+`localHeight` must be a positive integer. The window shrinks to fit a shorter
+terminal and grows back toward the requested height on resize. Use
+`flexHeight={100}` to fill the window; `process.stdout.rows` still reports the
+physical terminal height.
+
+When a terminal rewraps lines on resize, it can move old output into
+scrollback. For example, narrowing a tmux pane can push the top of a local
+window into history. ClemTUI leaves that history intact.
+
 ### Project-wide JSX
 
 The first line of `app.tsx` selects ClemTUI for that file. To use it in
@@ -80,7 +104,7 @@ bun run gallery
 
 | Command | Try this |
 | --- | --- |
-| [`bun run gallery`](https://github.com/ClemCa/ClemTUI/blob/main/gallery.tsx) | Switch tabs with Left/Right. Expand **Form → Advanced**, filter **Tasks**, or open **Menu → Commands**. |
+| [`bun run gallery`](https://github.com/ClemCa/ClemTUI/blob/main/gallery.tsx) | Switch tabs with Left/Right. Expand **Form → Advanced**, filter **Tasks**, open **Menu → Commands** or drag to select text in **Log**. |
 | [`bun run sample`](https://github.com/ClemCa/ClemTUI/blob/main/sample.tsx) | Search and sort the Night Market task list. With a row focused, press Enter to edit or Space to toggle completion. **Crews** shows progress and **Log** records changes for the session. |
 | [`bun run media`](https://github.com/ClemCa/ClemTUI/blob/main/media.tsx) | Compare a generated sunset with ASCII art above a live, embedded gallery. Use Left/Right to change the fit, `h` to toggle native pixels, Tab to enter the gallery and Shift+Tab to leave it. |
 
@@ -210,6 +234,7 @@ components have special defaults:
 | `<horizontal>`, `<vertical>` | Align along the stack with `left`, `center`, `right` or `top`, `middle`, `bottom`, respectively. |
 | `<box>` | Wraps one element. Use `border={{ type: "round", color: "cyan" }}` and `background={{ color: "black" }}`. Borders can be `line` (default), `round`, `double` or `bold`. The interior is transparent by default. |
 | `<text>` | Wraps by terminal cell width, respects line breaks and keeps grapheme clusters intact. Supports `color`, `background`, `bold`, `underline` and `inverse`. |
+| `<selectable>` | Enables [text selection](#text-selection) across its descendants without changing their layout. |
 
 Stacks and boxes accept `padding={1}` or an object such as
 `padding={{ horizontal: 2, vertical: 1, bottom: 0 }}`. Individual edges
@@ -293,6 +318,35 @@ Both axes wrap. In a `TextInput`, holding an arrow stops at the end of the
 field. Release and press again to leave. Home/End, Backspace/Delete, Ctrl+A/E,
 Ctrl+U/K and bracketed paste are supported.
 
+### Text selection
+
+Wrap the text you want users to select in `<selectable>`. For example, this
+lets a drag span several log entries while leaving the heading and scroll
+indicator out:
+
+```tsx
+<vertical>
+    <text bold>Build log</text>
+    <ScrollBox height={5}>
+        <selectable>
+            {entries.map(line => <text key={line}>{line}</text>)}
+        </selectable>
+    </ScrollBox>
+</vertical>
+```
+
+Drag with the left mouse button, starting on visible text. The nearest
+`<selectable>` around that text owns the drag. The highlight skips sibling
+and nested selections, covered text, borders, padding, images and embedded
+terminal cells. A click still activates a control; a drag suppresses `onClick`.
+
+**Ctrl+C** copies the selection using the terminal's OSC 52 clipboard support
+and clears the highlight. **Escape** or a new click clears it without copying.
+For terminals that block clipboard writes, or to use the text in your app,
+pass an `onSelect` callback, for example `onSelect={text => { selected.value = text; }}`.
+It fires once on release with plain text in screen order, joining selected
+rows with `\n`.
+
 ### Custom controls
 
 - Use `<clickable focusable>` to join keyboard navigation. Return `true` from
@@ -306,8 +360,8 @@ Ctrl+U/K and bracketed paste are supported.
   up; any other return consumes it. Set `navigationOrigin` on an active child
   to align moves with that row or tab.
 - `onPress` and `onRelease` fire on the visible target under the left mouse
-  button. Releasing on the pressed target also fires `onClick` with `duration`
-  in milliseconds. Coordinates are zero-based: `x`, `y` in the terminal and
+  button. Clicking the same target fires `onClick` with `duration` in
+  milliseconds. Coordinates are zero-based: `x`, `y` in the app window and
   `localX`, `localY` within the target. `onWheel` receives −1 or +1 and the
   pointer event.
 - `onHoverEnter`, `onHover` and `onHoverLeave` follow the visible target,
@@ -315,8 +369,10 @@ Ctrl+U/K and bracketed paste are supported.
   only on actual motion between cells. `focusOnHover` moves focus on motion.
   Text editors get first chance to handle typing and navigation.
 
-Mouse input needs a terminal with SGR mouse support. Painted cells block
-earlier targets; transparent box interiors let clicks through.
+Mouse input needs a terminal with SGR mouse support. A local window also
+needs cursor position reports to locate mouse events. Keyboard input works
+without them. Painted cells block earlier targets; transparent box interiors
+let clicks through.
 
 ## Images
 
@@ -422,8 +478,10 @@ interprets child escape sequences and draws the resulting cells.
 
 ## App lifecycle and rendering
 
-`CreateTUI(Page, props)` returns an app. Page props can be plain values,
-signals or one signal holding the whole record.
+`CreateTUI(Page, props, options?)` returns an app. Page props can be plain
+values, signals or one signal holding the whole record. By default the app
+uses the full alternate screen. Pass `{ localHeight: rows }` for a
+[local window](#run-in-a-local-window) on the normal screen.
 
 - `app.run(onError?)` renders the first frame and listens for input, resize
   and signal changes. A rendering or input error stops the app before calling
@@ -432,7 +490,7 @@ signals or one signal holding the whole record.
 - `app.mousePosition` holds the last reported `{ x, y }` while tracking is
   active and is `undefined` before the first report.
 
-One interactive app owns the alternate screen at a time. Avoid writing to
+One interactive app owns the terminal at a time. Avoid writing to
 stdout while it's running. The renderer caches layout measurements and
 compares frames to limit terminal writes. Resize refreshes components and
 bindings, including reads of `process.stdout.columns` and `process.stdout.rows`.

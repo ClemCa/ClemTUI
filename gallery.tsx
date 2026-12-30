@@ -91,7 +91,7 @@ function Gallery() {
             Log: <vertical gap={compact ? 0 : 1}>
                 <Spinner label="Checking workspace" />
                 <ScrollBox height={Math.max(1, Math.min(8, height - (short ? 5 : 11)))} width={width - 5}>
-                    {entries.map(line => <text key={line}>{line}</text>)}
+                    <selectable>{entries.map(line => <text key={line}>{line}</text>)}</selectable>
                 </ScrollBox>
                 {!short && <Alert tone="success">Connected</Alert>}
             </vertical>,
@@ -121,7 +121,8 @@ function Gallery() {
                             {!compact && current === "Form" && preview}
                         </horizontal>
                     </Panel>}
-                    <StatusBar>{compact ? "Tab · Arrows · Enter · Ctrl+C" : "Tab: focus   ↑↓←→: move   Enter: select   Ctrl+C: exit"}</StatusBar>
+                    <StatusBar>{current === "Log" ? (compact ? "Drag · Ctrl+C copy · Esc" : "Drag: select   Ctrl+C: copy or exit   Esc: clear")
+                        : compact ? "Tab · Arrows · Enter · Ctrl+C" : "Tab: focus   ↑↓←→: move   Enter: select   Ctrl+C: exit"}</StatusBar>
                 </vertical>
             </screen>
             {dialog.value && <Dialog title="Save settings?" onClose={close} confirmLabel="Save" onConfirm={() => {

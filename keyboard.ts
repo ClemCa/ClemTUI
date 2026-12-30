@@ -48,7 +48,7 @@ export class Input {
     private reportsRepeats = false;
 
     constructor(private key: (event: KeyEvent) => void, private mouse: (report: string) => void,
-        private stop: () => void, private captureCtrlC = () => false, private report?: (sequence: string) => void) {}
+        private stop: () => void, private captureCtrlC = () => false, private report?: (sequence: string) => boolean | void) {}
 
     dispose() { clearTimeout(this.escape); }
 
@@ -94,6 +94,8 @@ export class Input {
                 this.pending = this.pending.slice(report.length);
                 if (report === "\x1b[200~") this.pasting = true;
                 else if (final === "c" || final === "t") this.report?.(report);
+                // A cursor position reply shares its final byte with F3.
+                else if (final === "R" && this.report?.(report)) continue;
                 else if (args!.startsWith("<")) {
                     if (!(Number(args!.slice(1).split(";")[0]) & 32)) this.previous = undefined;
                     this.mouse(report);

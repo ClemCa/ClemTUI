@@ -2,8 +2,9 @@ import { ElementType, jsx, toText, type Children, type Component, type JSX, type
 import { describeError } from "./jsx-dev-runtime";
 import { isSignal, observeSignals, unwrap } from "./signal";
 import { LayoutNode, type LayoutElement } from "./layout";
+import type { SelectionScope } from "./selection";
 
-type Intrinsic = Exclude<JSX.Element, JSX.Node<ElementType.Component>>;
+type Intrinsic = Exclude<JSX.Element, JSX.Node<ElementType.Component | ElementType.Selectable>>;
 
 function elements(raw: Children): JSX.Element[] {
     if (raw == null || typeof raw === "boolean") return [];
@@ -53,7 +54,7 @@ class Binding {
     }
 }
 
-/** A mounted component is transparent to layout: its output is its child's layout node. */
+/** Components and selection scopes forward their child's layout node. */
 class Mounted {
     private input?: JSX.Element;
     private children: Mounted[] = [];
@@ -66,7 +67,7 @@ class Mounted {
     private render?: Render<Record<string, unknown>>;
     private cleanups?: Array<() => void>;
 
-    constructor(private invalidate: () => void, private parent?: Mounted) {}
+    constructor(private invalidate: () => void, private parent?: Mounted, private scope?: SelectionScope) {}
 
     private wake = () => {
         if (this.dirty) return;
@@ -109,7 +110,7 @@ class Mounted {
         let props;
         if (input.type === ElementType.Text) {
             const { children, ...style } = input.props;
-            props = { children: text(children), ...prop(style) as object };
+            props = { children: text(children), ...prop(style) as object, scope: this.scope };
         } else props = prop(input.props);
         while (this.bindings.length > index) this.bindings.pop()!.observer.clear();
         return { type: input.type, props } as LayoutElement;
@@ -127,8 +128,9 @@ class Mounted {
         try {
             for (const [index, element] of elements.entries()) {
                 const match = element.key === undefined ? previous[index] : keyed.get(element.key);
+                // Identity belongs to the mounted scope, even when two wrappers share props.
                 const child = match && matches(match.input!, element) && retired.delete(match)
-                    ? match : new Mounted(this.invalidate, this);
+                    ? match : new Mounted(this.invalidate, this, element.type === ElementType.Selectable ? {} : this.scope);
                 this.children.push(child);
                 child.refresh(element, force);
             }
@@ -162,11 +164,16 @@ class Mounted {
         this.input = input;
         this.pending = undefined;
         this.dirty = false;
-        if (input.type === ElementType.Component) {
-            if (evaluate) {
+        if (input.type === ElementType.Component || input.type === ElementType.Selectable) {
+            if (evaluate || previous?.children !== input.children) {
                 let result: JSX.Element;
-                try { result = this.evaluate(input); }
-                catch (error) { throw describeError(input, error); }
+                if (input.type === ElementType.Selectable) {
+                    this.scope!.onSelect = input.props.onSelect;
+                    result = output(input.children);
+                } else {
+                    try { result = this.evaluate(input); }
+                    catch (error) { throw describeError(input, error); }
+                }
                 this.reconcile([result], force);
             } else if (pending) {
                 this.children[0]!.refresh();

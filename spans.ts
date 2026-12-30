@@ -1,4 +1,5 @@
 import type { Command } from "./drawer";
+import type { SelectionScope } from "./selection";
 import type { Bitmap, PixelGrid } from "./surface";
 
 const borders = {
@@ -42,6 +43,8 @@ export type Span = Range & {
     foreground: string;
     background: string;
     target?: number;
+    scope?: SelectionScope;
+    inverse?: boolean;
 };
 
 /** Split a clipped command into horizontal contributions, sharing identical rows. */
@@ -128,7 +131,8 @@ export function expand(command: Command, width: number, height: number, depth: n
                 }
             }
             if (glyphs.length) spans.push({ left: start, right: start + glyphs.length, top: y, bottom: y + 1,
-                z: r.z, target: r.target, glyphs, foreground, background });
+                z: r.z, target: r.target, glyphs, foreground, background,
+                scope: command.scope, inverse: depth > 1 && command.inverse });
         }
     } else {
         const glyphs = borders[command.border];
@@ -162,7 +166,7 @@ export function expand(command: Command, width: number, height: number, depth: n
 
 function same(a: Span, b: Span) {
     if (a === b) return true;
-    if (a.left !== b.left || a.right !== b.right || a.z !== b.z || a.target !== b.target ||
+    if (a.left !== b.left || a.right !== b.right || a.z !== b.z || a.target !== b.target || a.scope !== b.scope ||
         a.foreground !== b.foreground || a.background !== b.background || a.graphic !== b.graphic) return false;
     if (a.glyphs === b.glyphs) return true;
     return Array.isArray(a.glyphs) && Array.isArray(b.glyphs) && a.glyphs.every((g, i) => g === b.glyphs![i]);
@@ -251,7 +255,8 @@ export function damage(old: Span[], next: Span[], width: number): Range[] {
         visual ||= !!(before?.glyphs || after?.glyphs);
         if (before && after && before.left === after.left &&
             before.foreground === after.foreground && before.background === after.background &&
-            before.target === after.target && before.graphic === after.graphic && before.glyphs && after.glyphs) {
+            before.target === after.target && before.scope === after.scope &&
+            before.graphic === after.graphic && before.glyphs && after.glyphs) {
             background ||= !!before.background && before.right !== after.right;
             changedGlyphs(ranges, before.left, before.glyphs, after.glyphs);
         } else {
