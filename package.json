@@ -1,6 +1,6 @@
 {
   "name": "clemtui",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Build interactive terminal apps with Bun, TypeScript, JSX and signals.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

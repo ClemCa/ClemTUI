@@ -4,7 +4,7 @@ import { pageSignals, type Signal, type UnwrapSignal } from "./signal";
 import { flushSignals } from "./tracking";
 import { Tree } from "./tree";
 import { Drawer } from "./drawer";
-import { Terminal } from "./terminal";
+import { Terminal, printFrame } from "./terminal";
 import { Mouse } from "./mouse";
 import { Selection } from "./selection";
 
@@ -16,6 +16,8 @@ type PageProps<T> = Fields<UnwrapSignal<T>> | Signal<UnwrapSignal<T>>;
 export type TUIOptions = {
     /** Use this many rows from the current line on the normal screen, capped at the terminal height. */
     localHeight?: number;
+    /** Print a text frame in normal scrollback without opening an input session. */
+    printOnce?: boolean;
 };
 
 export type TUI = {
@@ -25,7 +27,7 @@ export type TUI = {
 };
 
 export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PageProps<T>>,
-    { localHeight }: TUIOptions = {}): TUI {
+    { localHeight, printOnce }: TUIOptions = {}): TUI {
     if (localHeight !== undefined && (!Number.isSafeInteger(localHeight) || localHeight < 1)) {
         throw new RangeError("localHeight must be a positive integer");
     }
@@ -36,6 +38,18 @@ export function CreateTUI<T extends object>(page: Page<T>, props: NoInfer<PagePr
             if (active) return;
             let queued = false, resized = false, deferred = false;
             const terminal = new Terminal(localHeight);
+            if (printOnce) {
+                const tree = new Tree(page, pageSignals(props), () => {});
+                try {
+                    const { width, height } = terminal.size();
+                    const { commands } = tree.refresh(false).layout(width, height);
+                    printFrame(new Drawer().compose(commands, width, height, terminal.depth, terminal.graphics.grid, true));
+                } catch (error) {
+                    if (!onError) throw error;
+                    onError(error instanceof Error ? error : new Error(String(error)));
+                } finally { tree.dispose(); }
+                return;
+            }
             const selection = new Selection(invalidate);
             const mouse = new Mouse(selection);
             const drawer = new Drawer();

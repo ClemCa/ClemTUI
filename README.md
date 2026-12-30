@@ -62,6 +62,17 @@ terminal scrolls just enough to make room. Updates and scrolling inside the
 app reuse those rows. Stopping clears them and puts the cursor back at the
 start of the window.
 
+For a command that prints a result and returns to the shell, use `printOnce`:
+
+```tsx
+CreateTUI(() => <text bold>Build complete</text>, {}, { localHeight: 1, printOnce: true }).run();
+```
+
+This prints one text frame to normal scrollback and disposes the page immediately.
+It preserves terminal text styles and never reads input, hides the cursor or
+starts a resize listener. Use the terminal's own selection to copy the output.
+The frame is clipped to the available width and height.
+
 `localHeight` must be a positive integer. The window shrinks to fit a shorter
 terminal and grows back toward the requested height on resize. Use
 `flexHeight={100}` to fill the window; `process.stdout.rows` still reports the

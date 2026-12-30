@@ -75,6 +75,30 @@ function host(columns: number, rows: number, interactive = true) {
     };
 }
 
+test("printOnce keeps a single local frame in history and never opens an input session", async () => {
+    using tty = host(24, 6);
+    await tty.write("earlier\r\n");
+    const label = CreateSignal("ready");
+    let disposed = false;
+    const app = CreateTUI((_, onDispose) => {
+        onDispose(() => { disposed = true; });
+        return () => <vertical>
+            <text bold>{label.value}</text><text>result</text><text>clipped</text>
+        </vertical>;
+    }, {}, { localHeight: 2, printOnce: true });
+    app.run();
+    expect(disposed).toBe(true);
+    expect(tty.stdin.isRaw).toBe(false);
+    expect(tty.stdin.listenerCount("data")).toBe(0);
+    const output = await tty.flush();
+    expect(output.replace(/\x1b\[[\d;]*m/g, "")).toBe("ready\nresult\n");
+    label.value = "changed";
+    tty.resize(25, 6);
+    app.stop();
+    expect(await tty.flush()).toBe("");
+    expect(tty.lines()[0]).toBe("earlier");
+});
+
 test("localHeight uses just the requested rows, including the last column, and returns the cursor on stop", async () => {
     using tty = host(10, 6);
     await tty.write("above\r\nold 1\r\nold 2\r\nbelow\r\x1b[2A");

@@ -87,6 +87,15 @@ export function frameDiff(frame: Frame, position?: Position): string {
     return output;
 }
 
+export function printFrame(frame: Frame) {
+    const lines = frame.rows.map(row => {
+        let end = row.length;
+        while (end && row[end - 1]!.glyph === " ") end--;
+        return write(row, 0, end, "") + (end && row[end - 1]!.style ? "\x1b[m" : "");
+    });
+    process.stdout.write(lines.join("\n").trimEnd() + "\n");
+}
+
 export class Terminal {
     readonly interactive = !!process.stdout.isTTY && process.env.TERM !== "dumb";
     private restoreInput?: () => void;
